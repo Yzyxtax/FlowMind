@@ -51,6 +51,14 @@ class M1IT {
             for (String name : List.of("a","b")) call("POST","/users",admin,credentials(name),200);
             String a = login("a"), b = login("b");
             call("GET","/users",b,null,403);
+            call("GET","/models",b,null,403);
+            call("GET","/models/available",b,null,200);
+            call("GET","/models",admin,null,200);
+            call("GET","/models",null,null,401);
+            var config = Map.of("type","CHAT","name","test","modelName","mock",
+                    "apiKey",password,"baseUrl","https://blocked.invalid","timeoutMs",3000);
+            call("POST","/models/test",b,config,403);
+            call("POST","/models/test",admin,config,400);
             call("POST","/apps",a,Map.of("name"," "),400);
             String app = "/apps/"+call("POST","/apps",a,Map.of("name","test"),200).at("/data/appId").asText();
             String path = app+"/canvas";

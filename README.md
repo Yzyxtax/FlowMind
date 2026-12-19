@@ -1,5 +1,28 @@
 # FlowMind
 
+## M2 模型管理
+
+初次执行 scripts/init-env.ps1 会生成本地模型主密钥。已有 .env 且尚未设置主密钥时，在项目根目录运行一次 `./scripts/init-model-key.ps1`，然后重启后端。生产通过环境注入 FLOWMIND_MODEL_MASTER_KEY（32 个随机字节的 Base64 编码）。安全备份该值，丢失后无法解密已保存的供应商凭据。
+
+管理员打开「模型管理」，选择用途，填写唯一配置名、模型 ID、服务地址和 API Key。测试连接只调用供应商，验证并设为默认会重新请求，均可能计费。保存新配置可切换供应商或更新密钥，原聊天配置仍可按 ID 调用，旧向量配置自动停用。更换向量模型后需重建知识库向量。开发者通过 GET /api/v1/models/available 获取可用模型。
+
+FLOWMIND_MODEL_URLS 为逗号分隔的 HTTPS 服务根地址白名单，精确匹配。默认允许 https://api.deepseek.com 和 https://dashscope.aliyuncs.com/compatible-mode/v1 。若使用独立工作空间地址，须由部署方先核对并加入白名单。
+
+### M2 验证
+
+日常 scripts/check.ps1 使用本地模拟供应商。启动开发数据库及 Redis 后可按下文 M1 测试命令把 `-Dtest=M1IT` 改为 `"-Dtest=M1IT,M2IT"`，同时验证模型权限和数据库事务。
+
+真实联调需向测试进程注入 DEEPSEEK_API_KEY 和 DASHSCOPE_API_KEY。以下命令会发起付费调用，不使用数据库中的密钥。仅记录非敏感字段，成功后将摘要补入开发计划。
+
+```powershell
+mvn -B -ntp -f backend/pom.xml -pl flowmind-ai -am -Dtest=ProviderIT "-Dsurefire.failIfNoSpecifiedTests=false" test
+```
+
+| 用途 | 待验证模型 ID | 预期检查 | 实测状态 |
+|---|---|---|---|
+| DeepSeek 聊天 | deepseek-flash | 文本增量非空且拼接等于完整回答 | 缺凭据，未运行 |
+| 通义向量 | text-embedding-v4 | 1024 维，检索采用余弦相似度 | 缺凭据，未运行 |
+
 ## OpenAPI 与 Apifox
 
 启动或重启 dev 后端后，在 [Knife4j](http://127.0.0.1:8080/doc.html) 查看接口。Apifox 桌面端进入「项目设置 → 导入数据 → 定时导入（绑定数据源）」，选择 OpenAPI 和本地客户端，填写 [JSON 数据源](http://127.0.0.1:8080/v3/api-docs)。若更改端口，同步修改数据源和环境前置 URL。生产环境关闭文档。

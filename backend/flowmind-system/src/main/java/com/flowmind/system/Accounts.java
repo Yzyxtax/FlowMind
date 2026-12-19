@@ -60,9 +60,11 @@ public class Accounts {
         return id;
     }
 
-    private void admin() {
-        if (!"ADMIN".equals(db.queryForObject("select role from sys_user where id=?", String.class, current())))
+    public long admin() {
+        long id = current();
+        if (!"ADMIN".equals(db.queryForObject("select role from sys_user where id=?", String.class, id)))
             throw new Failure(40301,"需要管理员权限");
+        return id;
     }
 
     @PostMapping("/auth/login")

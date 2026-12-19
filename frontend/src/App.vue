@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ModelPanel from './ModelPanel.vue'
 
 type Session = { username:string; role:string; token:string }
 type AppInfo = { id:string; name:string; description:string|null }
@@ -119,6 +120,7 @@ async function logout() {
     <template v-if="session">
       <RouterLink to="/apps">我的应用</RouterLink>
       <RouterLink v-if="session.role==='ADMIN'" to="/users">开发者管理</RouterLink>
+      <RouterLink v-if="session.role==='ADMIN'" to="/models">模型管理</RouterLink>
       <span>{{ session.username }}</span><button :disabled="busy" @click="run(logout)">退出</button>
     </template>
   </header>
@@ -136,6 +138,7 @@ async function logout() {
         <button :disabled="busy || !user.enabled" @click="remove(user.id,true)">{{ user.enabled?'停用':'已停用' }}</button>
       </article>
     </section>
+    <ModelPanel v-else-if="route.path==='/models' && session.role==='ADMIN'" :api="api" />
     <section v-else-if="route.path==='/apps'">
       <h1>我的应用</h1>
       <form @submit.prevent="run(saveApp)">

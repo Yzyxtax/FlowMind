@@ -9,3 +9,6 @@ try {
     }
     Set-Content -Path $path -Value $lines -Encoding ascii
 } finally { $random.Dispose() }
+if (!$env:FLOWMIND_MODEL_MASTER_KEY) {
+    & (Join-Path $PSScriptRoot 'init-model-key.ps1')
+}

@@ -33,7 +33,7 @@ class StartupTest {
         assertEquals("bearer", spec.at("/components/securitySchemes/loginToken/scheme").asText());
         var ids = new HashSet<String>();
         var paths = spec.get("paths");
-        paths.fields().forEachRemaining(path -> path.getValue().forEach(op -> {
+        paths.properties().forEach(path -> path.getValue().forEach(op -> {
             String id = op.path("operationId").asText();
             assertFalse(id.isBlank());
             assertTrue(ids.add(id), id);
@@ -48,6 +48,9 @@ class StartupTest {
         }));
         assertTrue(ids.containsAll(Set.of("health","login","logout","listDevelopers","createDeveloper",
                 "disableDeveloper","listApps","createApp","getApp","updateApp","deleteApp","getCanvas","saveCanvas")));
+        assertTrue(ids.containsAll(Set.of("listModels","availableModels","testModel","activateModel","disableModel")));
+        assertTrue(spec.at("/components/schemas/ModelInput/properties/apiKey/writeOnly").asBoolean());
+        assertTrue(paths.get("/api/v1/models/test").at("/post/responses/422/description").asText().contains("1024"));
         var save = paths.get("/api/v1/apps/{id}/canvas").get("put");
         assertTrue(save.at("/responses/409/description").asText().contains("40901"));
         var schemas = spec.at("/components/schemas");
