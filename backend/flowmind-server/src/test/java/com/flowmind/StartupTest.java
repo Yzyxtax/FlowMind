@@ -1,0 +1,60 @@
+package com.flowmind;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.HashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class StartupTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    org.springframework.jdbc.core.JdbcTemplate db;
+    @Test
+    void healthAndDocs(@Autowired MockMvc mvc) throws Exception {
+        mvc.perform(get("/api/health")).andExpect(jsonPath("$.status").value("UP"));
+        mvc.perform(get("/v3/api-docs")).andExpect(jsonPath("$.openapi").exists());
+        mvc.perform(get("/doc.html")).andExpect(status().isOk());
+    }
+
+    @Test
+    void openApiContract(@Autowired MockMvc mvc, @Autowired ObjectMapper mapper) throws Exception {
+        var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
+        var spec = mapper.readTree(response.getContentAsByteArray());
+        assertEquals("bearer", spec.at("/components/securitySchemes/loginToken/scheme").asText());
+        var ids = new HashSet<String>();
+        var paths = spec.get("paths");
+        paths.fields().forEachRemaining(path -> path.getValue().forEach(op -> {
+            String id = op.path("operationId").asText();
+            assertFalse(id.isBlank());
+            assertTrue(ids.add(id), id);
+            assertFalse(op.path("summary").asText().isBlank(), id);
+            assertFalse(op.path("tags").isEmpty(), id);
+            if (Set.of("login","health").contains(id)) {
+                assertTrue(op.path("security").isEmpty(), id);
+            } else if (path.getKey().startsWith("/api/v1/")) {
+                assertTrue(op.at("/security/0").has("loginToken"), id);
+                assertTrue(op.path("responses").has("401"), id);
+            }
+        }));
+        assertTrue(ids.containsAll(Set.of("health","login","logout","listDevelopers","createDeveloper",
+                "disableDeveloper","listApps","createApp","getApp","updateApp","deleteApp","getCanvas","saveCanvas")));
+        var save = paths.get("/api/v1/apps/{id}/canvas").get("put");
+        assertTrue(save.at("/responses/409/description").asText().contains("40901"));
+        var schemas = spec.at("/components/schemas");
+        assertTrue(schemas.at("/Canvas/properties").has("viewport"));
+        assertTrue(schemas.at("/Credentials/properties/password/writeOnly").asBoolean());
+        assertTrue(schemas.at("/LoginResult/properties/data").toString().contains("/Login"), schemas.get("LoginResult")::toString);
+        assertTrue(schemas.at("/AppsResult/properties/data").toString().contains("/ApplicationInfo"));
+        assertTrue(schemas.at("/DraftResult/properties/data").toString().contains("/Draft"));
+    }
+}

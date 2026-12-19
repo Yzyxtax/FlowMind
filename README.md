@@ -1,0 +1,83 @@
+# FlowMind
+
+## OpenAPI 与 Apifox
+
+启动或重启 dev 后端后，在 [Knife4j](http://127.0.0.1:8080/doc.html) 查看接口。Apifox 桌面端进入「项目设置 → 导入数据 → 定时导入（绑定数据源）」，选择 OpenAPI 和本地客户端，填写 [JSON 数据源](http://127.0.0.1:8080/v3/api-docs)。若更改端口，同步修改数据源和环境前置 URL。生产环境关闭文档。
+
+本地环境前置 URL 为 `http://127.0.0.1:8080`，路径已含 /api/v1。先调用 POST /api/v1/auth/login，将返回的 data.token 保存为本地私密变量 token，在 Bearer 认证中填写 `{{token}}`，避免重复添加 Bearer。健康检查与登录无需认证。请勿把凭证保存到共享示例。
+
+启动时 Flyway 执行 V1～V4，应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
+
+## 本地启动
+
+首次启动前，在执行 java -jar 的 PowerShell 进程中注入 FLOWMIND_ADMIN_PASSWORD（12～128 个字符）。可使用以下命令避免密码写入命令历史。
+
+~~~powershell
+$env:FLOWMIND_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '首次管理员密码' -AsSecureString)).Password
+~~~
+
+没有管理员时，启动程序用此密码创建 admin。已有管理员不会重置密码。首次启动后从启动环境移除该变量，后续启动无需注入。未配置时跳过初始化。请勿把密码写入仓库。
+
+使用 JDK 21、Maven 3.9、Node.js 24 和 pnpm 11.5.2。以下命令从仓库根目录执行。
+
+```powershell
+# 首次启动需要 Docker Desktop Linux 引擎。已有 .env 时保留原密码。
+if (!(Test-Path .env)) { ./scripts/init-env.ps1 }
+docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+if ($LASTEXITCODE) { throw 'Compose startup failed' }
+mvn -f backend/pom.xml verify
+java -jar backend/flowmind-server/target/flowmind-server-0.1.0-SNAPSHOT.jar
+```
+
+在另一个终端启动前端。
+
+```powershell
+cd frontend
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+打开 http://127.0.0.1:5173 查看后端连接状态。开发环境由 Vite 代理 /api，后端默认监听 127.0.0.1:8080。访问 /api/health 检查进程，访问 /doc.html 查看开发接口文档。
+
+## 配置与验证
+
+参照 .env.example 将变量设置到对应进程环境中。Spring 默认使用 dev，测试显式使用 test，prod 关闭文档与静态资源。修改 SERVER_PORT 时同步调整前端 API_TARGET。
+
+在 PowerShell 运行 `./scripts/check.ps1` 执行 Maven 验证、锁文件安装、ESLint、Vitest、类型检查和生产构建。后端测试与 Maven 共用 JVM，避免当前 Windows 环境的测试子进程启动失败。
+
+## 数据服务
+
+开发环境在仓库根目录启动，dev 自动读取 .env 中的三个密码，prod 从进程环境注入。数据库 flowmind 使用 PostgreSQL 17、pgvector 1.0.0 和 UTF-8，迁移账号 postgres，业务账号 flowmind。Redis 7.4 使用密码与 AOF。端口仅绑定 127.0.0.1。数据库和缓存分别保存在 flowmind_pgdata、flowmind_redisdata 命名卷。
+
+首次初始化时 deploy/init.sql 创建业务账号，Flyway 迁移后授权。不要将 .env 提交到仓库或在已有卷上重新生成密码。修改 .env 不会重置数据库账号。已应用的迁移保持不变，后续变更追加新版本。
+
+下列命令依次用于查看状态、验证已构建的后端和前端代理，以及按需停止服务。验证前确保 8080、5173 空闲，脚本结束时关闭其启动的两个进程。停止服务保留数据卷，勿追加 -v。
+
+```powershell
+docker compose --env-file .env -f deploy/compose.yaml ps
+./scripts/verify-dev.ps1
+docker compose --env-file .env -f deploy/compose.yaml down
+```
+
+## 2026-12-18 环境记录
+
+Git 2.51.0、Java 21.0.4、Maven 3.9.8、Node 24.15.0、pnpm 11.5.2。Docker Desktop 4.103.0、Engine 29.10.2、Compose 5.8.1，WSL 2 后端可连接。检查时 5173、8080、5432、6379 未监听。
+
+Spring Boot 3.5.12、Springdoc 2.8.16 和 Knife4j UI 4.5.0 通过 MockMvc 测试。X6 3.1.8 和 Vue Shape 3.0.2 通过 jsdom 节点注册和创建测试，尚未验证浏览器画布交互。Windows curl 访问 Maven Central 时吊销检查离线，Maven 实际构建通过。
+
+M0 本地验收通过。PostgreSQL 17.12、vector 1.0.0、Redis 7.4.12。四次版本迁移创建 11 张业务表，容器重启后 Redis 临时键可读并已清除，数据库保留四条成功记录，应用再次启动无需迁移。5173 到 8080 的健康请求通过。CI 待托管平台确定。
+
+## M1 验收
+
+管理员在“开发者管理”创建账号。开发者在“我的应用”创建应用，进入“编辑草稿”保存 JSON。可在两个标签页打开同一版本，先后保存，后保存的页面应提示冲突并保留文本。复制修改后再重新加载。登录凭证按标签页保存，有效期 8 小时。每个账号 15 分钟内连续失败 5 次后限制登录，成功登录清零。
+
+启动本地 Compose 后，在仓库根目录单独运行以下集成测试。仅在开发数据库运行，测试创建随机账号和应用并在 finally 中清理。不要为测试设置首次管理员密码。
+
+~~~powershell
+$env:SPRING_CONFIG_ADDITIONAL_LOCATION="file:$((Resolve-Path .env).Path.Replace('\','/'))[.properties]"
+try {
+    mvn -B -ntp -f backend/pom.xml -Dtest=M1IT "-Dsurefire.failIfNoSpecifiedTests=false" test
+} finally {
+    Remove-Item Env:SPRING_CONFIG_ADDITIONAL_LOCATION
+}
+~~~
