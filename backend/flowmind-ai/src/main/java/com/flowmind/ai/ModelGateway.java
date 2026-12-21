@@ -47,13 +47,23 @@ public class ModelGateway {
     }
 
     public String stream(Endpoint e, String prompt, Consumer<String> sink) {
+        return stream(e,prompt,null,null,null,sink).text();
+    }
+
+    public record Completion(String text,Integer totalTokens) {}
+
+    public Completion stream(Endpoint e,String prompt,String system,Double temperature,Integer maxTokens,Consumer<String> sink) {
         var emitted = new AtomicBoolean();
         return invoke(e, emitted, () -> {
-            var done = new CompletableFuture<String>();
+            var done = new CompletableFuture<Completion>();
             var model = OpenAiStreamingChatModel.builder().baseUrl(e.url()).apiKey(e.key())
-                    .modelName(e.model()).timeout(Duration.ofMillis(e.timeoutMs())).build();
+                    .modelName(e.model()).temperature(temperature).maxTokens(maxTokens)
+                    .timeout(Duration.ofMillis(e.timeoutMs())).build();
+            var messages = new java.util.ArrayList<dev.langchain4j.data.message.ChatMessage>();
+            if (system!=null) messages.add(dev.langchain4j.data.message.SystemMessage.from(system));
+            messages.add(dev.langchain4j.data.message.UserMessage.from(prompt));
             try {
-                model.chat(prompt, new StreamingChatResponseHandler() {
+                model.chat(messages, new StreamingChatResponseHandler() {
                     public void onPartialResponse(String text) {
                         if (done.isDone() || text.isEmpty()) return;
                         emitted.set(true);
@@ -63,7 +73,8 @@ public class ModelGateway {
                     public void onCompleteResponse(ChatResponse response) {
                         if (!emitted.get() || response == null || response.finishReason() == null)
                             done.completeExceptionally(new Failure(50202, "模型流未正常结束"));
-                        else done.complete(response.aiMessage().text());
+                        else done.complete(new Completion(response.aiMessage().text(),
+                                response.tokenUsage()==null?null:response.tokenUsage().totalTokenCount()));
                     }
                     public void onError(Throwable error) { done.completeExceptionally(error); }
                 });

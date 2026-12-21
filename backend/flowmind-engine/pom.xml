@@ -8,6 +8,10 @@
   <artifactId>flowmind-engine</artifactId>
   <dependencies>
     <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <dependency>
       <groupId>com.flowmind</groupId>
       <artifactId>flowmind-common</artifactId>
       <version>${project.version}</version>

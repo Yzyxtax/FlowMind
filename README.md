@@ -1,5 +1,9 @@
 # FlowMind
 
+## M3 工作流调试
+
+开发者保存 Start → LLM → End 草稿后，使用登录令牌调用 `POST /api/v1/apps/{appId}/debug/run`，提交最新 canvasVersion 和 inputs。使用首个 SSE 事件中的 traceId 调用 `GET /api/v1/logs/traces/{traceId}`。示例画布与失败用例见 [M3 验收教程](docs/development/M3-验收教程.md)。
+
 ## M2 模型管理
 
 初次执行 scripts/init-env.ps1 会生成本地模型主密钥。已有 .env 且尚未设置主密钥时，在项目根目录运行一次 `./scripts/init-model-key.ps1`，然后重启后端。生产通过环境注入 FLOWMIND_MODEL_MASTER_KEY（32 个随机字节的 Base64 编码）。安全备份该值，丢失后无法解密已保存的供应商凭据。

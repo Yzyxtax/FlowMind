@@ -1,0 +1,186 @@
+package com.flowmind.engine;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.*;
+import com.flowmind.common.Result.Failure;
+import java.util.*;
+import java.util.regex.Pattern;
+
+public final class GraphCompiler {
+    public record Edge(String port,String target) {}
+    public record Step(String id,String type,JsonNode config,List<Edge> edges,int incoming,
+                       Map<String,Template> templates) {}
+    private static final String ID="[A-Za-z_][A-Za-z0-9_]*";
+    private static final Pattern REF=Pattern.compile("\\{\\{("+ID+"\\."+ID+"(?:\\."+ID+"|\\[[0-9]{1,9}\\])*)}}");
+    private static final Map<String,String> TYPES=Map.of("string","STRING","number","NUMBER",
+            "object","OBJECT","boolean","BOOLEAN","array","ARRAY");
+    private final Map<String,Set<String>> ports;
+
+    public GraphCompiler() {
+        this(Map.of("start",Set.of("output"),"llm",Set.of("output"),"end",Set.of()));
+    }
+
+    public GraphCompiler(Map<String,Set<String>> ports) {
+        this.ports=Map.copyOf(ports);
+    }
+
+    private static void check(boolean ok,String field) {
+        if (!ok) throw new Failure(40001,"画布或输入无效，请检查 "+field);
+    }
+
+    private static String required(JsonNode node,String field) {
+        String value=node.path(field).textValue();
+        check(value!=null && !value.isBlank(),field);
+        return value;
+    }
+
+    private static boolean point(JsonNode p) {
+        return p.path("x").isNumber() && p.path("y").isNumber();
+    }
+
+    public List<Step> compile(JsonNode canvas) {
+        var view=canvas.path("viewport");
+        check("1.0".equals(canvas.path("schemaVersion").textValue()) && point(view)
+                && view.path("zoom").isNumber() && view.path("zoom").doubleValue()>0
+                && canvas.path("nodes").isArray() && canvas.path("edges").isArray(),"schemaVersion / viewport / nodes / edges");
+        var nodes=new LinkedHashMap<String,JsonNode>();
+        var outgoing=new HashMap<String,List<Edge>>();
+        var parents=new HashMap<String,List<String>>();
+        String start=null,end=null;
+        for (var n:canvas.get("nodes")) {
+            String id=required(n,"id"), type=required(n,"type");
+            check(id.length()<=128 && id.matches(ID) && nodes.put(id,n)==null,"node.id");
+            required(n,"name");
+            check(ports.containsKey(type) && point(n.path("position")) && n.path("config").isObject(),id);
+            outgoing.put(id,new ArrayList<>());
+            parents.put(id,new ArrayList<>());
+            if (type.equals("start")) { check(start==null,"start"); start=id; }
+            if (type.equals("end")) { check(end==null,"end"); end=id; }
+        }
+        check(start!=null && end!=null,"start / end");
+        var ids=new HashSet<String>();
+        for (var edge:canvas.get("edges")) {
+            String key=required(edge,"id"),src=required(edge,"source"),dst=required(edge,"target");
+            String port=required(edge,"sourcePort");
+            check(ids.add(key) && !src.equals(dst) && nodes.containsKey(src) && nodes.containsKey(dst)
+                    && "input".equals(required(edge,"targetPort")) && !dst.equals(start)
+                    && ports.get(nodes.get(src).get("type").asText()).contains(port)
+                    && outgoing.get(src).stream().noneMatch(e->e.port.equals(port)||e.target.equals(dst)),"edge "+key);
+            outgoing.get(src).add(new Edge(port,dst));
+            parents.get(dst).add(src);
+        }
+        var remaining=new HashMap<String,Integer>();
+        for (var id:nodes.keySet()) {
+            String type=nodes.get(id).get("type").asText();
+            int count=parents.get(id).size();
+            check(outgoing.get(id).size()==ports.get(type).size()
+                    && (id.equals(start)?count==0:type.equals("variableAggregator")?count>=2:count==1),id+" 连线");
+            remaining.put(id,count);
+        }
+        var queue=new ArrayDeque<String>();
+        queue.add(start);
+        var plan=new ArrayList<Step>();
+        var available=new HashMap<String,Map<String,String>>();
+        while (!queue.isEmpty()) {
+            String id=queue.remove();
+            var n=nodes.get(id);
+            String type=n.get("type").asText();
+            JsonNode config=n.get("config").deepCopy();
+            var fields=new HashMap<String,String>();
+            var templates=new HashMap<String,Template>();
+            var upstream=parents.get(id);
+            if (!upstream.isEmpty()) {
+                fields.putAll(available.get(upstream.getFirst()));
+                for (String parent:upstream) fields.keySet().retainAll(available.get(parent).keySet());
+            }
+            if (type.equals("start")) {
+                check(config.path("variables").isArray(),id+".variables");
+                for (var v:config.get("variables")) {
+                    String name=required(v,"name"),kind=required(v,"type");
+                    check(name.matches(ID) && TYPES.containsKey(kind) && v.path("required").isBoolean()
+                            && fields.put(id+"."+name,kind)==null && (!v.has("defaultValue")
+                            || matches(v.get("defaultValue"),kind)),id+".variables."+name);
+                }
+            }
+            if (type.equals("llm")) {
+                String model=required(config,"modelId");
+                check(model.matches("[1-9][0-9]{0,18}") && (model.length()<19 || model.compareTo("9223372036854775807")<=0),id+".modelId");
+                var temp=config.path("temperature");
+                var limit=config.path("maxTokens");
+                check(!config.has("temperature") || temp.isNumber() && temp.doubleValue()>=0 && temp.doubleValue()<=2,id+".temperature");
+                check(!config.has("maxTokens") || limit.isIntegralNumber() && limit.canConvertToInt() && limit.intValue()>0,id+".maxTokens");
+                for (String key:List.of("prompt","systemPrompt")) {
+                    if (key.equals("prompt") || config.has(key))
+                        templates.put(key,parse(required(config,key),fields,id+"."+key));
+                }
+                fields.put(id+".text","string");
+                fields.put(id+".usage","object");
+            }
+            if (type.equals("end")) templates.put("output",parse(required(config,"output"),fields,id+".output"));
+            available.put(id,fields);
+            plan.add(new Step(id,type,config,List.copyOf(outgoing.get(id)),upstream.size(),Map.copyOf(templates)));
+            for (var e:outgoing.get(id)) if (remaining.merge(e.target,-1,Integer::sum)==0) queue.add(e.target);
+        }
+        check(plan.size()==nodes.size(),"环路或孤立节点");
+        return List.copyOf(plan);
+    }
+
+    private static boolean matches(JsonNode value,String type) {
+        return value.getNodeType().name().equals(TYPES.get(type));
+    }
+
+    public static ObjectNode inputs(Step start,ObjectNode supplied) {
+        var result=supplied.deepCopy();
+        var names=new HashSet<String>();
+        for (var v:start.config.get("variables")) {
+            String name=v.get("name").asText();
+            names.add(name);
+            if (!result.has(name) && v.has("defaultValue")) result.set(name,v.get("defaultValue").deepCopy());
+            check(result.has(name)?matches(result.get(name),v.get("type").asText()):!v.get("required").asBoolean(),"inputs."+name);
+        }
+        result.fieldNames().forEachRemaining(key->check(names.contains(key),"未声明的输入"));
+        return result;
+    }
+
+    private record Part(String literal,List<String> path) {}
+    public record Template(String field,List<Part> parts) {
+        public String render(ObjectNode context) {
+            var out=new StringBuilder();
+            for (var part:parts) {
+                if (part.path.isEmpty()) { out.append(part.literal); continue; }
+                JsonNode value=context;
+                for (var key:part.path) {
+                    if (Character.isDigit(key.charAt(0))) value=value.path(Integer.parseInt(key));
+                    else value=value.path(key);
+                    check(!value.isMissingNode(),field);
+                }
+                check(!value.isNull() && (parts.size()!=1 || value.isTextual()),field);
+                out.append(value.isTextual()?value.textValue():value.toString());
+            }
+            return out.toString();
+        }
+    }
+
+    private static Template parse(String text,Map<String,String> fields,String field) {
+        var matcher=REF.matcher(text);
+        var parts=new ArrayList<Part>();
+        int from=0;
+        while (matcher.find()) {
+            literal(text.substring(from,matcher.start()),parts,field);
+            var path=List.of(matcher.group(1).replace("[",".").replace("]","").split("\\."));
+            var kind=fields.get(path.get(0)+"."+path.get(1));
+            check(kind!=null,field+" 引用");
+            if (path.size()>2) check(kind.equals(Character.isDigit(path.get(2).charAt(0))?"array":"object"),field);
+            else if (matcher.start()==0 && matcher.end()==text.length()) check(kind.equals("string"),field);
+            parts.add(new Part("",path));
+            from=matcher.end();
+        }
+        literal(text.substring(from),parts,field);
+        return new Template(field,List.copyOf(parts));
+    }
+
+    private static void literal(String s,List<Part> parts,String field) {
+        check(!s.contains("{{") && !s.contains("}}"),field);
+        if (!s.isEmpty()) parts.add(new Part(s,List.of()));
+    }
+}

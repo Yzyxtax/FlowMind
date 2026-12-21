@@ -33,6 +33,17 @@ class StartupTest {
         assertEquals("bearer", spec.at("/components/securitySchemes/loginToken/scheme").asText());
         var ids = new HashSet<String>();
         var paths = spec.get("paths");
+        var debug = paths.get("/api/v1/apps/{appId}/debug/run").get("post");
+        assertEquals("debugWorkflow",debug.path("operationId").asText());
+        assertEquals("工作流调试",debug.at("/tags/0").asText());
+        assertEquals("appId",debug.at("/parameters/0/name").asText());
+        assertTrue(debug.at("/responses/200/content").has("text/event-stream"));
+        assertTrue(debug.at("/responses/409/description").asText().contains("40901"));
+        assertTrue(debug.at("/requestBody/content/application~1json/schema/$ref").asText().endsWith("/Request"));
+        var trace = paths.get("/api/v1/logs/traces/{traceId}").get("get");
+        assertEquals("getDebugTrace",trace.get("operationId").asText());
+        assertEquals("traceId",trace.at("/parameters/0/name").asText());
+        assertTrue(trace.at("/responses/200/content/application~1json/schema/$ref").asText().endsWith("/TraceResult"));
         paths.properties().forEach(path -> path.getValue().forEach(op -> {
             String id = op.path("operationId").asText();
             assertFalse(id.isBlank());

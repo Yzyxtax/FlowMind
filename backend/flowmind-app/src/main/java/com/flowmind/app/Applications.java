@@ -156,7 +156,7 @@ public class Applications {
     @PutMapping("/{id}/canvas")
     @Transactional
     @Operation(tags = "画布草稿管理", operationId = "saveCanvas", summary = "保存画布草稿",
-            description = "允许未完成的画布。成功后版本加一，冲突时保留本地修改并重新读取。", security = @SecurityRequirement(name = "loginToken"))
+            description = "允许未完成的画布。新增或替换的聊天模型必须为 ACTIVE，允许保留原失效引用。成功后版本加一，冲突时保留本地修改并重新读取。", security = @SecurityRequirement(name = "loginToken"))
     @ApiResponse(responseCode = "200", description = "成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = SavedResult.class)))
     @ApiResponse(responseCode = "400", description = "40001 参数错误",
@@ -176,6 +176,25 @@ public class Applications {
                 || !"1.0".equals(c.path("schemaVersion").asText()))
             throw new Failure(40001,"请检查画布版本、节点、连线和视口");
         check(db.update("update app set updated_at=now() where id=? and owner_id=? and not deleted",id,owner));
+        // Keep unchanged references editable after retirement. A copied node is a new binding.
+        var changes=db.queryForList("""
+                select distinct n #>> '{config,modelId}' as model
+                from app_canvas c cross join lateral jsonb_array_elements(?::jsonb) n
+                where c.app_id=? and c.canvas_version=? and n->>'type'='llm'
+                  and n #>> '{config,modelId}' is not null and n #>> '{config,modelId}' <> ''
+                  and not exists (
+                    select from jsonb_array_elements(c.canvas_json->'nodes') old
+                    where old->>'type'='llm' and old->>'id'=n->>'id'
+                    and old #> '{config,modelId}'=n #> '{config,modelId}')
+                order by model
+                """,String.class,c.get("nodes").toString(),id,draft.canvasVersion());
+        for (String model:changes) {
+            if (db.queryForList("""
+                    select id from model_config where id::text=? and model_type='CHAT'
+                    and enabled and disable_at is null for share
+                    """,Long.class,model).isEmpty())
+                throw new Failure(40001,"新增或更换节点时请选择可用聊天模型");
+        }
         if (db.update("""
                 update app_canvas set canvas_json=?::jsonb,canvas_version=canvas_version+1,updated_at=now()
                 where app_id=? and canvas_version=?
