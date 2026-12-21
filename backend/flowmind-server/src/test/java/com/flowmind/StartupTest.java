@@ -51,6 +51,15 @@ class StartupTest {
         assertTrue(ids.containsAll(Set.of("listModels","availableModels","testModel","activateModel","disableModel")));
         assertTrue(spec.at("/components/schemas/ModelInput/properties/apiKey/writeOnly").asBoolean());
         assertTrue(paths.get("/api/v1/models/test").at("/post/responses/422/description").asText().contains("1024"));
+        var op = paths.get("/api/v1/models/{id}/lifecycle").get("post");
+        assertEquals("changeModelLifecycle",op.path("operationId").asText());
+        assertEquals("模型管理",op.at("/tags/0").asText());
+        assertEquals("id",op.at("/parameters/0/name").asText());
+        assertTrue(op.at("/requestBody/content/application~1json/schema/$ref").asText().endsWith("/Change"));
+        for (String code : Set.of("200","400","403","404","409","422","429","502","503","504"))
+            assertTrue(op.get("responses").has(code));
+        assertTrue(op.at("/responses/200/content/application~1json/schema/$ref").asText().endsWith("/EmptyResult"));
+        assertTrue(spec.at("/components/schemas/ModelView/properties/status/enum").toString().contains("DEPRECATING"));
         var save = paths.get("/api/v1/apps/{id}/canvas").get("put");
         assertTrue(save.at("/responses/409/description").asText().contains("40901"));
         var schemas = spec.at("/components/schemas");

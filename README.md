@@ -4,7 +4,11 @@
 
 初次执行 scripts/init-env.ps1 会生成本地模型主密钥。已有 .env 且尚未设置主密钥时，在项目根目录运行一次 `./scripts/init-model-key.ps1`，然后重启后端。生产通过环境注入 FLOWMIND_MODEL_MASTER_KEY（32 个随机字节的 Base64 编码）。安全备份该值，丢失后无法解密已保存的供应商凭据。
 
-管理员打开「模型管理」，选择用途，填写唯一配置名、模型 ID、服务地址和 API Key。测试连接只调用供应商，验证并设为默认会重新请求，均可能计费。保存新配置可切换供应商或更新密钥，原聊天配置仍可按 ID 调用，旧向量配置自动停用。更换向量模型后需重建知识库向量。开发者通过 GET /api/v1/models/available 获取可用模型。
+管理员打开「模型管理」，选择用途，填写唯一配置名、模型 ID、服务地址和 API Key。测试连接只调用供应商，验证并设为默认会重新请求，均可能计费。两类配置均可并存。设为默认不改变已有绑定。开发者通过 GET /api/v1/models/available 获取可新绑定的 ACTIVE 配置。
+
+管理员在已保存配置中查看依赖数，可计划停用、撤销、紧急停用或验证后重新启用。计划停用默认项时需选择替代项。宽限期内已有绑定仍能调用，到期拒绝新请求。紧急停用会尝试中断本进程在途请求。重新验证可能计费。刷新列表可核对最新状态。
+
+POST /api/v1/models/{id}/lifecycle 使用列表返回的 planVersion，冲突时刷新后再操作。工作流节点执行、知识库迁移和通知按后续里程碑实现。
 
 FLOWMIND_MODEL_URLS 为逗号分隔的 HTTPS 服务根地址白名单，精确匹配。默认允许 https://api.deepseek.com 和 https://dashscope.aliyuncs.com/compatible-mode/v1 。若使用独立工作空间地址，须由部署方先核对并加入白名单。
 
@@ -18,10 +22,10 @@ FLOWMIND_MODEL_URLS 为逗号分隔的 HTTPS 服务根地址白名单，精确�
 mvn -B -ntp -f backend/pom.xml -pl flowmind-ai -am -Dtest=ProviderIT "-Dsurefire.failIfNoSpecifiedTests=false" test
 ```
 
-| 用途 | 待验证模型 ID | 预期检查 | 实测状态 |
+| 用途 | 实测模型 ID | 预期检查 | 实测状态 |
 |---|---|---|---|
-| DeepSeek 聊天 | deepseek-flash | 文本增量非空且拼接等于完整回答 | 缺凭据，未运行 |
-| 通义向量 | text-embedding-v4 | 1024 维，检索采用余弦相似度 | 缺凭据，未运行 |
+| DeepSeek 聊天 | deepseek-flash | 普通回答非空，增量拼接等于完整回答 | 2026-12-21 通过，增量共 20 字符 |
+| 通义向量 | text-embedding-v4 | 1024 维，检索采用余弦相似度 | 2026-12-21 通过，向量范数有限且非零 |
 
 ## OpenAPI 与 Apifox
 
@@ -29,7 +33,7 @@ mvn -B -ntp -f backend/pom.xml -pl flowmind-ai -am -Dtest=ProviderIT "-Dsurefire
 
 本地环境前置 URL 为 `http://127.0.0.1:8080`，路径已含 /api/v1。先调用 POST /api/v1/auth/login，将返回的 data.token 保存为本地私密变量 token，在 Bearer 认证中填写 `{{token}}`，避免重复添加 Bearer。健康检查与登录无需认证。请勿把凭证保存到共享示例。
 
-启动时 Flyway 执行 V1～V4，应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
+启动时 Flyway 执行 V1～V5，应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
 
 ## 本地启动
 

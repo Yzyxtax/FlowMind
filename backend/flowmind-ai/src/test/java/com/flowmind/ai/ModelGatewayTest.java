@@ -41,6 +41,30 @@ class ModelGatewayTest {
         return new ModelGateway.Endpoint(url,"mock",UUID.randomUUID().toString(),ms);
     }
 
+    @Test void recheckBeforeRetryAndInterruptOnlyEmergencyCalls() throws Exception {
+        status = 429;
+        var checks = new AtomicInteger();
+        var endpoint = new ModelGateway.Endpoint(url,"mock","test",5000,42L,()->{
+            if (checks.incrementAndGet()>1) throw new Failure(40402,"disabled");
+        });
+        assertEquals(40402,assertThrows(Failure.class,()->gateway.chat(endpoint,"test")).code);
+        assertEquals(1,requests.get());
+
+        status = 200;
+        delay = 500;
+        body = """
+                {"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop","index":0}]}
+                """;
+        var live = new ModelGateway.Endpoint(url,"mock","test",5000,42L,()->{});
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var pending = pool.submit(()->assertThrows(Failure.class,()->gateway.chat(live,"test")).code);
+            for (int i=0; requests.get()<2 && i<200; i++) Thread.sleep(10);
+            assertEquals(2,requests.get());
+            gateway.cancel(42L);
+            assertEquals(40402,pending.get());
+        }
+    }
+
     @Test void chatAndVectors() {
         body = """
                 {"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop","index":0}]}
@@ -72,6 +96,14 @@ class ModelGatewayTest {
         assertEquals(50202,assertThrows(Failure.class,()->gateway.stream(endpoint(5000),"test",parts::add)).code);
         assertEquals(List.of("A"),parts);
         assertEquals(1,requests.get());
+    }
+
+    @Test void streamingRateLimitHasThreeAttempts() {
+        status=429;
+        body="{}";
+        assertEquals(42902,assertThrows(Failure.class,
+                ()->gateway.stream(endpoint(8000),"test",text->fail("Unexpected output"))).code);
+        assertEquals(3,requests.get());
     }
 
     @Test void failures() {

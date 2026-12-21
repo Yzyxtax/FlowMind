@@ -12,8 +12,19 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ModelGateway {
-    public record Endpoint(String url, String model, String key, int timeoutMs) {
+    private final ConcurrentMap<Future<?>,Long> active = new ConcurrentHashMap<>();
+
+    public record Endpoint(String url, String model, String key, int timeoutMs, Long configId, Runnable check) {
+        public Endpoint(String url, String model, String key, int timeoutMs) {
+            this(url,model,key,timeoutMs,null,()->{});
+        }
         @Override public String toString() { return "Endpoint[redacted]"; }
+    }
+
+    void cancel(long id) {
+        active.forEach((future,model)->{
+            if (model==id) future.cancel(true);
+        });
     }
 
     public String chat(Endpoint e, String prompt) {
@@ -67,6 +78,7 @@ public class ModelGateway {
     private <T> T invoke(Endpoint endpoint, AtomicBoolean emitted, Callable<T> task) {
         var future = new FutureTask<T>(() -> {
             for (int attempt = 0; ; attempt++) {
+                endpoint.check().run();
                 try { return task.call(); }
                 catch (Exception ex) {
                     Failure failure = translate(ex);
@@ -76,9 +88,12 @@ public class ModelGateway {
                 }
             }
         });
-        Thread.startVirtualThread(future);
+        if (endpoint.configId()!=null) active.put(future,endpoint.configId());
         try {
+            Thread.startVirtualThread(future);
             return future.get(endpoint.timeoutMs(), TimeUnit.MILLISECONDS);
+        } catch (CancellationException ex) {
+            throw new Failure(40402,"模型已紧急停用");
         } catch (ExecutionException ex) {
             throw translate(ex);
         } catch (java.util.concurrent.TimeoutException ex) {
@@ -87,6 +102,7 @@ public class ModelGateway {
             Thread.currentThread().interrupt();
             throw new Failure(50202, "模型请求已取消");
         } finally {
+            active.remove(future);
             future.cancel(true);
         }
     }

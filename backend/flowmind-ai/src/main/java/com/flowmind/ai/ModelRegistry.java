@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.flowmind.ai.ModelGateway.Endpoint;
 import com.flowmind.common.Result.Failure;
 import java.util.*;
+import java.time.OffsetDateTime;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -36,9 +37,13 @@ public class ModelRegistry {
     public List<Map<String,Object>> list(boolean admin) {
         String fields = admin ? """
                 id::text as id,name,model_type as type,model_name as "modelName",base_url as "baseUrl",
-                timeout_ms as "timeoutMs",dimension,enabled,is_default as "isDefault",'********' as "maskedKey"
+                timeout_ms as "timeoutMs",dimension,(enabled and (disable_at is null or disable_at>statement_timestamp())) as enabled,
+                case when not enabled or disable_at<=statement_timestamp() then 'DISABLED'
+                     when disable_at is null then 'ACTIVE' else 'DEPRECATING' end as status,
+                disable_at as "disableAt",disable_reason as "disableReason",plan_version as "planVersion",
+                is_default as "isDefault",'********' as "maskedKey"
                 """ : "id::text as id,name,model_type as type,is_default as \"isDefault\"";
-        return db.queryForList("select " + fields + " from model_config where enabled or ? order by created_at desc",admin);
+        return db.queryForList("select " + fields + " from model_config where (enabled and disable_at is null) or ? order by created_at desc",admin);
     }
 
     private void allow(String url) {
@@ -47,17 +52,33 @@ public class ModelRegistry {
     }
 
     public Endpoint resolve(Kind type, Long id) {
+        return endpoint(type,id,false);
+    }
+
+    private Endpoint endpoint(Kind type, Long id, boolean verifyDisabled) {
         var endpoints = db.query("""
-                select * from model_config where enabled and model_type=?
+                select * from model_config where model_type=?
+                and (? or (enabled and (disable_at is null or disable_at>statement_timestamp())))
                 and (case when ?::bigint is null then is_default else id=? end)
                 """, (rs,n) -> {
             String url = rs.getString("base_url");
             allow(url);
             if (!"v1".equals(rs.getString("key_version"))) throw new Failure(50301,"未知密钥版本");
-            return new Endpoint(url, rs.getString("model_name"),
-                    secrets.decrypt(rs.getLong("id"),url,rs.getString("api_key_ciphertext")),rs.getInt("timeout_ms"));
-        },type.name(),id,id);
-        if (endpoints.isEmpty()) throw new Failure(40402,"模型不可用，请联系管理员配置");
+            long configId = rs.getLong("id");
+            String model = rs.getString("model_name");
+            String key = secrets.decrypt(configId,url,rs.getString("api_key_ciphertext"));
+            int timeout = rs.getInt("timeout_ms");
+            if (verifyDisabled) return new Endpoint(url,model,key,timeout);
+            return new Endpoint(url,model,key,timeout,configId,()->{
+                State current = state(configId);
+                if (!current.active && !current.retiring) throw new Failure(40402,"模型已停用");
+            });
+        },type.name(),verifyDisabled,id,id);
+        if (endpoints.isEmpty()) {
+            if (id!=null && !db.queryForObject("select exists(select from model_config where id=? and model_type=?)",
+                    Boolean.class,id,type.name())) throw new Failure(40403,"指定用途的模型不存在");
+            throw new Failure(40402,"模型不可用，请联系管理员配置");
+        }
         return endpoints.getFirst();
     }
 
@@ -76,8 +97,8 @@ public class ModelRegistry {
         new TransactionTemplate(transactions.getObject()).executeWithoutResult(tx -> {
             db.execute("lock table model_config in share row exclusive mode");
             db.update("""
-                    update model_config set is_default=false,enabled=(model_type='CHAT'),updated_at=now()
-                    where model_type=? and (is_default or (model_type='EMBEDDING' and enabled))
+                    update model_config set is_default=false,updated_at=now()
+                    where model_type=? and is_default
                     """,c.type().name());
             db.update("""
                     insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,
@@ -87,8 +108,106 @@ public class ModelRegistry {
         return Long.toString(id);
     }
 
+    public enum Action { DEFAULT, SCHEDULE, CANCEL, ENABLE, DISABLE }
+
+    private record State(Kind kind, boolean active, boolean retiring, boolean preferred, long version) {}
+
+    private State state(long id) {
+        var rows = db.query("""
+                select model_type,enabled and disable_at is null,
+                       coalesce(enabled and disable_at>clock_timestamp(),false),is_default,plan_version
+                from model_config where id=?
+                """,(rs,n)-> new State(Kind.valueOf(rs.getString(1)),rs.getBoolean(2),
+                rs.getBoolean(3),rs.getBoolean(4),rs.getLong(5)),id);
+        if (rows.isEmpty()) throw new Failure(40402,"模型不存在");
+        return rows.getFirst();
+    }
+
+    private static void require(boolean valid) {
+        if (!valid) throw new Failure(40903,"模型状态已变化或操作不适用，请刷新后重试");
+    }
+
+    private void prefer(long id, Kind kind) {
+        require(db.update("""
+                update model_config set is_default=false,updated_at=now()
+                where model_type=? and is_default
+                """,kind.name()) <= 1);
+        require(db.update("""
+                update model_config set is_default=true,updated_at=now()
+                where id=? and model_type=? and enabled and disable_at is null
+                """,id,kind.name()) == 1);
+    }
+
     public void disable(long id) {
-        if (db.update("update model_config set enabled=false,is_default=false,updated_at=now() where id=?",id)==0)
-            throw new Failure(40402,"模型不存在");
+        change(id,Action.DISABLE,state(id).version(),null,null,null);
+    }
+
+    public void change(long id, Action action, long version, OffsetDateTime deadline,
+                       String reason, Long replacement) {
+        if (action==Action.ENABLE) {
+            // Do not hold the write lock while contacting a supplier.
+            State before = state(id);
+            require(!before.active && !before.retiring && before.version==version);
+            Endpoint e = endpoint(before.kind,id,true);
+            if (before.kind==Kind.CHAT) gateway.chat(e,"请仅回复 OK");
+            else gateway.embed(e,"连接测试");
+        }
+        new TransactionTemplate(transactions.getObject()).executeWithoutResult(tx -> {
+            db.execute("lock table model_config in share row exclusive mode");
+            State model = state(id);
+            require(model.version==version);
+            switch (action) {
+                case DEFAULT -> {
+                    require(model.active);
+                    prefer(id,model.kind);
+                }
+                case ENABLE, CANCEL -> {
+                    require(action==Action.CANCEL ? model.retiring : !model.active && !model.retiring);
+                    require(db.update("""
+                            update model_config set enabled=true,disable_at=null,disable_reason=null,
+                            plan_version=plan_version+1,updated_at=now()
+                            where id=? and (? or disable_at>clock_timestamp())
+                            """,id,action==Action.ENABLE)==1);
+                    if (!db.queryForObject("select exists(select from model_config where model_type=? and is_default)",
+                            Boolean.class,model.kind.name())) prefer(id,model.kind);
+                }
+                case SCHEDULE, DISABLE -> {
+                    boolean planned = action==Action.SCHEDULE;
+                    require(model.active || (!planned && model.retiring));
+                    if (planned && (deadline==null || reason==null || reason.isBlank()))
+                        throw new Failure(40001,"请填写未来的停用时间和原因");
+                    if (model.preferred) {
+                        boolean others = db.queryForObject("""
+                                select exists(select from model_config where model_type=? and id<>?
+                                and enabled and disable_at is null)
+                                """,Boolean.class,model.kind.name(),id);
+                        if (planned || others) {
+                            if (replacement==null || replacement==id)
+                                throw new Failure(40903,"请指定同用途的其他可用默认模型");
+                        } else require(replacement==null);
+                    } else require(replacement==null);
+                    int changed = db.update("""
+                            update model_config set enabled=?,is_default=false,disable_at=?,
+                            disable_reason=?,plan_version=plan_version+1,updated_at=now()
+                            where id=? and (not ? or ?::timestamptz>clock_timestamp())
+                            """,planned,planned?deadline:null,reason,id,planned,deadline);
+                    if (changed==0) throw new Failure(40001,"请选择未来时间");
+                    if (replacement!=null) prefer(replacement,model.kind);
+                    if (!planned) {
+                        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                                new org.springframework.transaction.support.TransactionSynchronization() {
+                                    @Override public void afterCommit() { gateway.cancel(id); }
+                                });
+                    }
+                }
+            }
+        });
+    }
+
+    public void expireDue() {
+        db.update("""
+                update model_config set enabled=false,updated_at=now()
+                where enabled and disable_at<=statement_timestamp()
+                """);
     }
 }

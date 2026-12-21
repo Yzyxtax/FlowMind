@@ -51,6 +51,10 @@ class M1IT {
             for (String name : List.of("a","b")) call("POST","/users",admin,credentials(name),200);
             String a = login("a"), b = login("b");
             call("GET","/users",b,null,403);
+            var change = Map.of("action","DEFAULT","planVersion",0);
+            call("POST","/models/1/lifecycle",b,change,403);
+            call("POST","/models/1/lifecycle",null,change,401);
+            call("POST","/models/1/lifecycle",admin,Map.of("action","DEFAULT"),400);
             call("GET","/models",b,null,403);
             call("GET","/models/available",b,null,200);
             call("GET","/models",admin,null,200);
