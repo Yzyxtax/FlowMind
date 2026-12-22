@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import Editor from './workflow/Editor.vue'
 import ModelPanel from './ModelPanel.vue'
 
 type Session = { username:string; role:string; token:string }
@@ -12,14 +13,14 @@ const session = ref<Session|null>(JSON.parse(sessionStorage.getItem('session') |
 const username = ref(''), password = ref(''), message = ref('')
 const apps = ref<AppInfo[]>([]), users = ref<User[]>([])
 const editing = ref(''), name = ref(''), description = ref('')
-const canvas = ref(''), version = ref(0), busy = ref(false)
+const busy = ref(false)
 
 function clearSession() {
   sessionStorage.removeItem('session')
   session.value = null
   apps.value = []
   users.value = []
-  canvas.value = ''
+
   void router.replace('/login')
 }
 
@@ -57,17 +58,12 @@ async function load() {
   } else if (path==='/users') {
     const data = await api<User[]>('users')
     if (path===route.path) users.value = data
-  } else if (route.params.id) {
-    const data = await api<{canvas:unknown;canvasVersion:number}>('apps/'+route.params.id+'/canvas')
-    if (path!==route.path) return
-    canvas.value = JSON.stringify(data.canvas,null,2)
-    version.value = data.canvasVersion
   }
 }
 
 watch(()=>route.path,()=>{
   edit()
-  username.value = password.value = canvas.value = ''
+  username.value = password.value = ''
   void run(load)
 },{immediate:true})
 
@@ -90,16 +86,6 @@ async function saveApp() {
     {name:name.value,description:description.value})
   edit()
   await load()
-}
-
-async function saveDraft() {
-  const path = route.path
-  const data = await api<{canvasVersion:number}>('apps/'+route.params.id+'/canvas','PUT',
-    {canvasVersion:version.value,canvas:JSON.parse(canvas.value)})
-  if (path===route.path) {
-    version.value = data.canvasVersion
-    message.value = '草稿已保存'
-  }
 }
 
 function remove(id:string, user=false) {
@@ -155,12 +141,7 @@ async function logout() {
         <button :disabled="busy" @click="remove(app.id)">删除</button>
       </article>
     </section>
-    <section v-else-if="route.params.id">
-      <h1>画布草稿 · v{{ version }}</h1>
-      <textarea v-model="canvas" aria-label="画布 JSON" spellcheck="false" :disabled="busy" />
-      <button class="primary" :disabled="busy || !canvas" @click="run(saveDraft)">保存草稿</button>
-      <button :disabled="busy" @click="run(load)">重新加载并覆盖本地内容</button>
-    </section>
+    <Editor v-else-if="route.params.id && session" :key="route.path" :app-id="String(route.params.id)" :api="api" :token="session.token" @logout="clearSession" />
   </main>
 </template>
 
@@ -189,3 +170,4 @@ form{margin-bottom:24px}
 textarea{box-sizing:border-box;width:100%;height:50vh;font:15px/1.6 monospace;margin-bottom:16px}
 p{color:#69521b;background:#fff6db;padding:12px;border-radius:8px}
 </style>
+<style>main:has(.studio){max-width:1600px;margin:20px auto}</style>

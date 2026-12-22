@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0",
+  "viewport": {"x":35,"y":70,"zoom":0.85},
+  "nodes": [
+    {"id":"start","type":"start","name":"开始","position":{"x":0,"y":0},"config":{"variables":[{"name":"query","type":"string","required":true}]}},
+    {"id":"reply","type":"llm","name":"回答","position":{"x":260,"y":0},"config":{"modelId":"123","prompt":"{{start.query}}","maxTokens":128}},
+    {"id":"end","type":"end","name":"结束","position":{"x":520,"y":0},"config":{"output":"{{reply.text}}"}}
+  ],
+  "edges": [
+    {"id":"a","source":"start","sourcePort":"output","target":"reply","targetPort":"input"},
+    {"id":"b","source":"reply","sourcePort":"output","target":"end","targetPort":"input"}
+  ]
+}
