@@ -78,6 +78,8 @@ class StartupTest {
         assertTrue(schemas.at("/Credentials/properties/password/writeOnly").asBoolean());
         assertTrue(schemas.at("/LoginResult/properties/data").toString().contains("/Login"), schemas.get("LoginResult")::toString);
         assertTrue(schemas.at("/AppsResult/properties/data").toString().contains("/ApplicationInfo"));
-        assertTrue(schemas.at("/DraftResult/properties/data").toString().contains("/Draft"));
+        assertTrue(schemas.at("/DraftResult/properties/data").toString().contains("/DraftView"));
+        assertTrue(schemas.at("/DraftView/properties/bindings/items").toString().contains("/Binding"));
+        assertTrue(schemas.at("/Binding/properties").has("disableAt"));
     }
 }

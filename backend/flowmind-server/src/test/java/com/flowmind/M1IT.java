@@ -68,6 +68,7 @@ class M1IT {
             String path = app+"/canvas";
             var draft = call("GET",path,a,null,200).get("data");
             assertEquals(0,draft.required("canvasVersion").intValue());
+            assertEquals("[]",draft.required("bindings").toString());
             call("GET",path,b,null,403);
             call("PUT",path,b,draft,403);
             call("DELETE",app,b,null,403);
