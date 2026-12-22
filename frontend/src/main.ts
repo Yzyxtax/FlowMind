@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
@@ -11,4 +12,4 @@ router.beforeEach(to=>{
   if (!session) return to.path==='/login' || '/login'
   if (!to.matched.length || to.path==='/login' || (['/users','/models'].includes(to.path) && session.role!=='ADMIN')) return '/apps'
 })
-createApp(App).use(router).mount('#app')
+createApp(App).use(createPinia()).use(router).mount('#app')

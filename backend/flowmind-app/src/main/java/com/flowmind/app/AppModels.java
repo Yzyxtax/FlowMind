@@ -30,5 +30,12 @@ public final class AppModels {
     public static class AppResult extends Envelope<ApplicationInfo> {}
     public static class CreatedResult extends Envelope<CreatedApp> {}
     public static class SavedResult extends Envelope<SavedVersion> {}
-    public static class DraftResult extends Envelope<Applications.Draft> {}
+    public record Binding(@Schema(description="配置 ID",example="123") String id,
+                          @Schema(description="配置名称") String name,
+                          @Schema(description="生命周期",allowableValues={"ACTIVE","DEPRECATING","DISABLED"}) String status,
+                          @Schema(description="计划停用时间",nullable=true) java.time.OffsetDateTime disableAt) {}
+    public record DraftView(@Schema(description="草稿版本") long canvasVersion,
+                            @Schema(description="业务画布") Canvas canvas,
+                            @Schema(description="草稿引用的聊天模型") java.util.List<Binding> bindings) {}
+    public static class DraftResult extends Envelope<DraftView> {}
 }

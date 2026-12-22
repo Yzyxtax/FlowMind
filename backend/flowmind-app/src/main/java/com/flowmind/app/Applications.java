@@ -133,7 +133,7 @@ public class Applications {
 
     @GetMapping("/{id}/canvas")
     @Operation(tags = "画布草稿管理", operationId = "getCanvas", summary = "读取画布草稿",
-            description = "保存时需提交返回的 canvasVersion。", security = @SecurityRequirement(name = "loginToken"))
+            description = "仅所有者可读取，返回草稿引用的聊天模型状态及停用时间。保存时需提交返回的 canvasVersion。", security = @SecurityRequirement(name = "loginToken"))
     @ApiResponse(responseCode = "200", description = "成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = DraftResult.class)))
     @ApiResponse(responseCode = "400", description = "40001 参数错误",
@@ -146,7 +146,14 @@ public class Applications {
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResult.class)))
     public Result read(@Parameter(description = "应用 ID", example = "1987654321000000002") @PathVariable long id) {
         var rows = db.queryForList("""
-                select jsonb_build_object('canvasVersion',canvas_version,'canvas',canvas_json)::text
+                select jsonb_build_object('canvasVersion',canvas_version,'canvas',canvas_json,
+                    'bindings',coalesce((select jsonb_agg(jsonb_build_object(
+                        'id',m.id::text,'name',m.name,'disableAt',m.disable_at,
+                        'status',case when not m.enabled or m.disable_at<=now() then 'DISABLED'
+                                      when m.disable_at is not null then 'DEPRECATING' else 'ACTIVE' end))
+                        from model_config m where m.model_type='CHAT' and m.id::text in (
+                            select n #>> '{config,modelId}' from jsonb_array_elements(canvas_json->'nodes') n
+                            where n->>'type'='llm')), '[]'::jsonb))::text
                 from app_canvas join app on app.id=app_id where app.id=? and owner_id=? and not deleted
                 """, String.class,id,accounts.current());
         check(rows.size());
