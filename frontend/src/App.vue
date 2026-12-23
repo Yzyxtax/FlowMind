@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from './workflow/Editor.vue'
+import NoticePanel from './NoticePanel.vue'
+import KnowledgePanel from './KnowledgePanel.vue'
 import ModelPanel from './ModelPanel.vue'
 
 type Session = { username:string; role:string; token:string }
@@ -26,9 +28,9 @@ function clearSession() {
 
 async function api<T>(path:string, method='GET', body?:unknown):Promise<T> {
   const res = await fetch('/api/v1/'+path, {
-    method, headers: { 'Content-Type':'application/json',
+    method, headers: { ...(body instanceof FormData?{}:{'Content-Type':'application/json'}),
       ...(session.value ? { Authorization:'Bearer '+session.value.token } : {}) },
-    body: JSON.stringify(body)
+    body: body instanceof FormData?body:JSON.stringify(body)
   })
   if (res.status===401 && session.value) clearSession()
   const result = await res.json()
@@ -104,6 +106,8 @@ async function logout() {
 <template>
   <header><strong>FlowMind</strong>
     <template v-if="session">
+      <RouterLink to="/notices">站内通知</RouterLink>
+      <RouterLink to="/knowledge">知识库</RouterLink>
       <RouterLink to="/apps">我的应用</RouterLink>
       <RouterLink v-if="session.role==='ADMIN'" to="/users">开发者管理</RouterLink>
       <RouterLink v-if="session.role==='ADMIN'" to="/models">模型管理</RouterLink>
@@ -124,6 +128,8 @@ async function logout() {
         <button :disabled="busy || !user.enabled" @click="remove(user.id,true)">{{ user.enabled?'停用':'已停用' }}</button>
       </article>
     </section>
+    <NoticePanel v-else-if="route.path==='/notices'" :api="api" />
+    <KnowledgePanel v-else-if="route.path==='/knowledge'" :api="api" />
     <ModelPanel v-else-if="route.path==='/models' && session.role==='ADMIN'" :api="api" />
     <section v-else-if="route.path==='/apps'">
       <h1>我的应用</h1>

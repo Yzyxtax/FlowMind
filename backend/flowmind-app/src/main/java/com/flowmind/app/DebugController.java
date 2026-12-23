@@ -71,6 +71,9 @@ public class DebugController {
         if (!request.canvasVersion.equals(row.get("canvas_version"))) throw new Failure(40901,"请刷新草稿");
         var steps=engine.compiler.compile(json.readTree((String)row.get("canvas")));
         var input=GraphCompiler.inputs(steps.getFirst(),request.inputs);
+        // Never trust an owner supplied by the canvas.
+        for(var step:steps) if(step.type().equals("knowledgeRetrieval"))
+            ((com.fasterxml.jackson.databind.node.ObjectNode)step.config()).put("ownerId",owner);
         return new DebugRun(db,steps,appId,owner,(String)row.get("name"),request.canvasVersion).start(engine,input);
     }
 
