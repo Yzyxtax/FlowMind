@@ -141,7 +141,14 @@
 | POST /auth/login | 账号、密码 | 登录凭证、角色 |
 | POST /models/test | 模型配置 | 连通性测试结果 |
 | POST /knowledge | 名称、可选向量模型 ID | kbId |
-| POST /knowledge/{kbId}/documents | 文件 | docId、处理状态 |
+| GET /knowledge | 登录凭证 | 本人知识库、模型状态、迁移进度和失败原因 |
+| PUT /knowledge/{kbId}、DELETE /knowledge/{kbId} | 名称及说明、删除时仅路径 ID | 操作结果 |
+| POST /knowledge/{kbId}/documents | multipart 文件 | docId，处理状态通过文档列表轮询 |
+| GET /knowledge/{kbId}/documents | 知识库 ID | 文档状态、批次及错误 |
+| DELETE /knowledge/{kbId}/documents/{docId} | 文档 ID | 操作结果 |
+| POST /knowledge/{kbId}/documents/{docId}/retry | 失败文档 ID | 重新排队 |
+| POST /knowledge/{kbId}/migrations | targetId、confirmed=true | 受理后轮询知识库列表 |
+| GET /knowledge/notices、POST /knowledge/notices/read | 标记已读时传查询参数 key | 本人通知列表或已读操作结果 |
 | POST /knowledge/{kbId}/retrieval-test | query、topK | 命中片段及来源 |
 | POST /apps | 名称、描述 | appId |
 | GET /apps/{appId}/canvas | 应用标识 | 画布、canvasVersion |
