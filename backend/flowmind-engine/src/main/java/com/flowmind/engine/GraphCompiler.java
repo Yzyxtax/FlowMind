@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 public final class GraphCompiler {
-    public record Edge(String port,String target) {}
+    public record Edge(String id,String port,String target) {}
     public record Step(String id,String type,JsonNode config,List<Edge> edges,int incoming,
                        Map<String,Template> templates) {}
     private static final String ID="[A-Za-z_][A-Za-z0-9_]*";
@@ -17,7 +17,8 @@ public final class GraphCompiler {
     private final Map<String,Set<String>> ports;
 
     public GraphCompiler() {
-        this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of()));
+        this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of(),
+                "ifElse",Set.of("true","false"),"httpRequest",Set.of("output"),"variableAggregator",Set.of("output")));
     }
 
     public GraphCompiler(Map<String,Set<String>> ports) {
@@ -58,15 +59,15 @@ public final class GraphCompiler {
             if (type.equals("end")) { check(end==null,"end"); end=id; }
         }
         check(start!=null && end!=null,"start / end");
-        var ids=new HashSet<String>();
+        var sources=new HashMap<String,String>();
         for (var edge:canvas.get("edges")) {
             String key=required(edge,"id"),src=required(edge,"source"),dst=required(edge,"target");
             String port=required(edge,"sourcePort");
-            check(ids.add(key) && !src.equals(dst) && nodes.containsKey(src) && nodes.containsKey(dst)
+            check(sources.put(key,src)==null && !src.equals(dst) && nodes.containsKey(src) && nodes.containsKey(dst)
                     && "input".equals(required(edge,"targetPort")) && !dst.equals(start)
                     && ports.get(nodes.get(src).get("type").asText()).contains(port)
-                    && outgoing.get(src).stream().noneMatch(e->e.port.equals(port)||e.target.equals(dst)),"edge "+key);
-            outgoing.get(src).add(new Edge(port,dst));
+                    && outgoing.get(src).stream().noneMatch(e->e.port.equals(port)),"edge "+key);
+            outgoing.get(src).add(new Edge(key,port,dst));
             parents.get(dst).add(src);
         }
         var remaining=new HashMap<String,Integer>();
@@ -125,13 +126,107 @@ public final class GraphCompiler {
                 fields.put(id+".text","string");
                 fields.put(id+".usage","object");
             }
-            if (type.equals("end")) templates.put("output",parse(required(config,"output"),fields,id+".output"));
+            if (type.equals("ifElse")) {
+                String op=required(config,"operator");
+                check(Set.of("eq","ne","gt","gte","lt","lte").contains(op),id+".config.operator");
+                String expected=Set.of("eq","ne").contains(op)?"any":"number";
+                for (String key:List.of("left","right")) {
+                    String field=id+".config."+key;
+                    JsonNode value=config.path(key);
+                    check(value.isNumber() || value.isTextual() || value.isBoolean(),field);
+                    String kind=value.isNumber()?"number":value.isBoolean()?"boolean":"string";
+                    if (value.isTextual()) {
+                        Template t=parse(value.textValue(),fields,field,true);
+                        templates.put(key,t);
+                        kind=t.kind(fields);
+                    }
+                    check(!Set.of("object","array").contains(kind) &&
+                            (expected.equals("any") || kind.equals("any") || expected.equals(kind)),field);
+                    if (!kind.equals("any")) expected=kind;
+                }
+                fields.put(id+".conditionResult","boolean");
+            }
+            if (type.equals("variableAggregator")) {
+                var candidates=config.path("candidates");
+                String field=id+".config.candidates";
+                check(candidates.isArray() && candidates.size()==upstream.size(),field);
+                var kinds=new HashSet<String>();
+                for (var candidate:candidates) {
+                    String key=required(candidate,"edgeId"), source=sources.get(key);
+                    check(source!=null && outgoing.get(source).stream().anyMatch(e->e.id.equals(key)&&e.target.equals(id))
+                            && !templates.containsKey(key),field);
+                    var scope=available.get(source);
+                    var t=parse(required(candidate,"value"),scope,field+"["+key+"]",true);
+                    check(t.reference(),field);
+                    templates.put(key,t);
+                    kinds.add(t.kind(scope));
+                }
+                fields.put(id+".merged",kinds.size()==1?kinds.iterator().next():"any");
+            }
+            if (type.equals("httpRequest")) {
+                required(config,"method");
+                required(config,"url");
+                validateHttpDraft(config,id);
+                for(String key:List.of("query","body")) if(config.has(key))
+                    compileJson(config.get(key),"/"+key,fields,templates,id);
+                fields.put(id+".status","number");
+                fields.put(id+".body","any");
+            }
+            if (type.equals("end")) templates.put("output",parse(required(config,"output"),fields,id+".config.output"));
             available.put(id,fields);
             plan.add(new Step(id,type,config,List.copyOf(outgoing.get(id)),upstream.size(),Map.copyOf(templates)));
             for (var e:outgoing.get(id)) if (remaining.merge(e.target,-1,Integer::sum)==0) queue.add(e.target);
         }
         check(plan.size()==nodes.size(),"环路或孤立节点");
         return List.copyOf(plan);
+    }
+
+    public static void validateHttpDraft(JsonNode config,String id) {
+        String field=id+".config.";
+        check(config.isObject(),id+".config");
+        check(!config.has("method") || Set.of("GET","POST").contains(required(config,"method")),field+"method");
+        check(!config.has("body") || config.path("method").asText().equals("POST"),field+"body");
+        if(config.has("url") && !config.path("url").asText().isBlank()) try {
+            var uri=java.net.URI.create(required(config,"url"));
+            check("https".equals(uri.getScheme()) && uri.getHost()!=null && uri.getUserInfo()==null
+                    && uri.getPort()!=0 && uri.getPort()<=65535 && !uri.getHost().contains("%")
+                    && uri.getRawQuery()==null && uri.getFragment()==null && uri.normalize().equals(uri)
+                    && !uri.getRawPath().contains("%"),field+"url");
+        } catch(IllegalArgumentException e) { throw new Failure(40001,field+"url 无效"); }
+        for(String key:List.of("query","body")) if(config.has(key)) checkKeys(config.get(key),field+key,0);
+        for(String key:List.of("headers","query")) if(config.has(key)) {
+            var map=config.get(key);
+            check(map.isObject(),field+key);
+            map.fields().forEachRemaining(entry->{
+                String name=entry.getKey();
+                var v=entry.getValue();
+                if(key.equals("headers")) check(Set.of("Accept","Accept-Language","Content-Type").contains(name)
+                        && v.isTextual() && v.asText().matches("[a-zA-Z0-9.,;=*/ +_-]{1,128}")
+                        && (!name.equals("Content-Type") || v.asText().equals("application/json")),field+key);
+                else check(name.matches("[a-zA-Z0-9_.-]{1,128}") && (v.isTextual()||v.isNumber()||v.isBoolean()),field+key);
+            });
+        }
+    }
+
+    private static void checkKeys(JsonNode value,String field,int depth) {
+        check(depth<=64,field);
+        value.fieldNames().forEachRemaining(k->check(!k.matches("(?i).*(password|secret|api[_-]?key|token|authorization|cookie).*"),
+                field+" 不允许配置凭据字段"));
+        value.forEach(child->checkKeys(child,field,depth+1));
+    }
+
+    private static void compileJson(JsonNode v,String path,Map<String,String> fields,Map<String,Template> templates,String id) {
+        check(path.length()<2048 && path.chars().filter(ch->ch=='/').count()<=64,id+".config.body");
+        if(v.isObject()) v.fields().forEachRemaining(e->{
+            check(!e.getKey().contains("{{")&&!e.getKey().contains("}}"),id+".config.body");
+            compileJson(e.getValue(),path+"/"+e.getKey().replace("~","~0").replace("/","~1"),fields,templates,id);
+        });
+        if(v.isArray()) for(int i=0;i<v.size();i++) compileJson(v.get(i),path+"/"+i,fields,templates,id);
+        if(v.isTextual()) {
+            var t=parse(v.asText(),fields,id+".config"+path,true);
+            if(path.startsWith("/query/")) check(!Set.of("object","array").contains(t.kind(fields)),id+".config.query");
+            templates.put(path,t);
+        }
     }
 
     private static boolean matches(JsonNode value,String type) {
@@ -153,16 +248,35 @@ public final class GraphCompiler {
 
     private record Part(String literal,List<String> path) {}
     public record Template(String field,List<Part> parts) {
+        boolean reference() { return parts.size()==1 && !parts.getFirst().path.isEmpty(); }
+        String kind(Map<String,String> fields) {
+            if (!reference()) return "string";
+            var path=parts.getFirst().path;
+            return path.size()==2?fields.get(path.get(0)+"."+path.get(1)):"any";
+        }
+        private JsonNode lookup(ObjectNode context,Part part) {
+            JsonNode value=context;
+            for (var key:part.path) {
+                boolean index=Character.isDigit(key.charAt(0));
+                if (!(index?value.isArray():value.isObject()))
+                    throw new Workflow.Problem("INVALID_REFERENCE","引用路径类型错误 "+field);
+                value=index?value.path(Integer.parseInt(key)):value.path(key);
+                if(value.isMissingNode()) break;
+            }
+            return value;
+        }
+        JsonNode resolve(ObjectNode context,boolean optional) {
+            if (!reference()) return TextNode.valueOf(render(context));
+            var v=lookup(context,parts.getFirst());
+            if(!optional) check(!v.isMissingNode(),field);
+            return v;
+        }
         public String render(ObjectNode context) {
             var out=new StringBuilder();
             for (var part:parts) {
                 if (part.path.isEmpty()) { out.append(part.literal); continue; }
-                JsonNode value=context;
-                for (var key:part.path) {
-                    if (Character.isDigit(key.charAt(0))) value=value.path(Integer.parseInt(key));
-                    else value=value.path(key);
-                    check(!value.isMissingNode(),field);
-                }
+                JsonNode value=lookup(context,part);
+                check(!value.isMissingNode(),field);
                 if (part.path.size()==2 && part.path.get(1).equals("chunks") && value.isArray()
                         && (field.endsWith(".prompt") || field.endsWith(".systemPrompt"))) {
                     for(var hit:value) out.append("来源：").append(hit.at("/metadata/filename").asText())
@@ -177,6 +291,10 @@ public final class GraphCompiler {
     }
 
     private static Template parse(String text,Map<String,String> fields,String field) {
+        return parse(text,fields,field,false);
+    }
+
+    private static Template parse(String text,Map<String,String> fields,String field,boolean typed) {
         var matcher=REF.matcher(text);
         var parts=new ArrayList<Part>();
         int from=0;
@@ -185,8 +303,8 @@ public final class GraphCompiler {
             var path=List.of(matcher.group(1).replace("[",".").replace("]","").split("\\."));
             var kind=fields.get(path.get(0)+"."+path.get(1));
             check(kind!=null,field+" 引用");
-            if (path.size()>2) check(kind.equals(Character.isDigit(path.get(2).charAt(0))?"array":"object"),field);
-            else if (matcher.start()==0 && matcher.end()==text.length()) check(kind.equals("string") || kind.equals("array") && path.get(1).equals("chunks") && (field.endsWith(".prompt") || field.endsWith(".systemPrompt")),field);
+            if (path.size()>2) check(kind.equals("any") || kind.equals(Character.isDigit(path.get(2).charAt(0))?"array":"object"),field);
+            else if (!typed && matcher.start()==0 && matcher.end()==text.length()) check(kind.equals("any") || kind.equals("string") || kind.equals("array") && path.get(1).equals("chunks") && (field.endsWith(".prompt") || field.endsWith(".systemPrompt")),field);
             parts.add(new Part("",path));
             from=matcher.end();
         }

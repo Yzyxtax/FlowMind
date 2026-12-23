@@ -44,7 +44,7 @@ final class DebugRun implements Workflow.Listener {
         worker=Thread.ofVirtual().unstarted(()->{
             try {
                 send("workflowStarted",Map.of("traceId",trace));
-                String answer=engine.run(steps,input,this);
+                String answer=engine.run(steps,input,this,begin+budgetMs*1_000_000L);
                 finish("SUCCEEDED",null,null,answer);
             } catch (Workflow.Problem e) {
                 finish("FAILED",e.code,e.getMessage(),null);
@@ -126,7 +126,8 @@ final class DebugRun implements Workflow.Listener {
         data.put("durationMs",ms);
         if (values!=null) {
             var safe=values.deepCopy();
-            if (s.type().equals("start")) redact(safe);
+            if (s.type().equals("start") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
+                redact(safe);
             data.put("outputs",safe);
         }
         if (code!=null) data.put("code",code);
