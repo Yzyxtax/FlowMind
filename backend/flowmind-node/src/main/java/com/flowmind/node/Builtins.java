@@ -10,6 +10,40 @@ import java.util.function.Consumer;
 import org.springframework.stereotype.Component;
 
 public final class Builtins {
+    @Component @NodeType("ifElse")
+    public static class Condition implements Executor {
+        public Set<String> ports() { return Set.of("true","false"); }
+        public Output execute(Step step,ObjectNode args,Consumer<String> delta) {
+            var a=args.get("left");
+            var b=args.get("right");
+            String op=step.config().get("operator").asText();
+            int comparison;
+            if(a.isNumber() && b.isNumber()) comparison=a.decimalValue().compareTo(b.decimalValue());
+            else if ((op.equals("eq") || op.equals("ne")) &&
+                    (a.isTextual() && b.isTextual() || a.isBoolean() && b.isBoolean()))
+                comparison=a.equals(b)?0:1;
+            else throw new Problem("INVALID_CONDITION","条件两侧必须是同类型标量，大小比较仅支持数字");
+            boolean hit=switch(op) {
+                case "eq" -> comparison==0;
+                case "ne" -> comparison!=0;
+                case "gt" -> comparison>0;
+                case "gte" -> comparison>=0;
+                case "lt" -> comparison<0;
+                case "lte" -> comparison<=0;
+                default -> throw new Problem("INVALID_CONDITION","条件运算符无效");
+            };
+            return new Output(args.objectNode().put("conditionResult",hit),Boolean.toString(hit));
+        }
+    }
+
+    @Component @NodeType("variableAggregator")
+    public static class Aggregate implements Executor {
+        public Output execute(Step step,ObjectNode args,Consumer<String> delta) {
+            if (!args.has("merged")) throw new Problem("NO_AGGREGATE_VALUE","当前路径没有可用的聚合值");
+            return new Output(args);
+        }
+    }
+
     @Component @NodeType("start")
     public static class Start implements Executor {
         public Output execute(Step step,ObjectNode args,Consumer<String> delta) { return new Output(args); }
