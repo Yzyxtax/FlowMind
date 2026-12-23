@@ -163,7 +163,7 @@ public class Applications {
     @PutMapping("/{id}/canvas")
     @Transactional
     @Operation(tags = "画布草稿管理", operationId = "saveCanvas", summary = "保存画布草稿",
-            description = "允许未完成的画布。新增或替换的聊天模型必须为 ACTIVE，允许保留原失效引用。成功后版本加一，冲突时保留本地修改并重新读取。", security = @SecurityRequirement(name = "loginToken"))
+            description = "允许未完成的画布。新增知识检索引用必须属于本人且未锁定、未迁移中。新增或替换的聊天模型必须为 ACTIVE，允许保留原失效引用。成功后版本加一，冲突时保留本地修改并重新读取。", security = @SecurityRequirement(name = "loginToken"))
     @ApiResponse(responseCode = "200", description = "成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = SavedResult.class)))
     @ApiResponse(responseCode = "400", description = "40001 参数错误",
@@ -184,6 +184,23 @@ public class Applications {
             throw new Failure(40001,"请检查画布版本、节点、连线和视口");
         check(db.update("update app set updated_at=now() where id=? and owner_id=? and not deleted",id,owner));
         // Keep unchanged references editable after retirement. A copied node is a new binding.
+        var libraries=db.queryForList("""
+                select distinct n #>> '{config,kbId}' as kb
+                from app_canvas c cross join lateral jsonb_array_elements(?::jsonb) n
+                where c.app_id=? and c.canvas_version=? and n->>'type'='knowledgeRetrieval'
+                and n #>> '{config,kbId}' is not null and not exists (
+                    select from jsonb_array_elements(c.canvas_json->'nodes') old
+                    where old->>'type'='knowledgeRetrieval' and old->>'id'=n->>'id'
+                    and old #> '{config,kbId}'=n #> '{config,kbId}')
+                order by kb
+                """,String.class,c.get("nodes").toString(),id,draft.canvasVersion());
+        for(String kb:libraries) {
+            if(db.queryForList("""
+                    select b.id from knowledge_base b join model_config m on m.id=b.embedding_model_id
+                    where b.id::text=? and b.owner_id=? and not b.deleted and b.migration_target_id is null
+                    and m.enabled and (m.disable_at is null or m.disable_at>clock_timestamp()) for share
+                    """,Long.class,kb,owner).isEmpty()) throw new Failure(40001,"请选择本人可用的知识库");
+        }
         var changes=db.queryForList("""
                 select distinct n #>> '{config,modelId}' as model
                 from app_canvas c cross join lateral jsonb_array_elements(?::jsonb) n

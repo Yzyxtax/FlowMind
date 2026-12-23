@@ -30,6 +30,11 @@ watch(item,n=>{
     revision.value++
   }
 },{deep:true,flush:'sync'})
+const bases=ref<{kbId:string,name:string,status:string,disableAt?:string}[]>([])
+watch(()=>item.value?.type,async type=>{
+  if(type!=='knowledgeRetrieval')return
+  try{bases.value=await props.api('knowledge')}catch(e){message.value=String(e)}
+})
 function select(id=''){
   store.selected=id
   const cell=graph.getCellById(id)
@@ -38,12 +43,12 @@ function select(id=''){
 function add(type:Item['type'],event?:DragEvent){
   if(locked.value||!ready.value)return
   const nodes=graph.getNodes()
-  if(type!=='llm'&&nodes.some(n=>n.getData<Item>().type===type)){message.value='开始和结束节点只能各有一个';return}
+  if((type==='start'||type==='end')&&nodes.some(n=>n.getData<Item>().type===type)){message.value='开始和结束节点只能各有一个';return}
   let id:string=type
   for(let i=2;graph.getCellById(id);i++)id=type+i
   const point=event?graph.clientToLocal(event.clientX,event.clientY):{x:36+nodes.length%3*230,y:90+Math.floor(nodes.length/3)*120}
   const config=type==='start'?{variables:[{name:'query',type:'string',required:true}]}:
-    type==='end'?{output:''}:{modelId:models.value.find(m=>m.isDefault)?.id,prompt:'',maxTokens:512}
+    type==='knowledgeRetrieval'?{query:'',topK:5}:type==='end'?{output:''}:{modelId:models.value.find(m=>m.isDefault)?.id,prompt:'',maxTokens:512}
   graph.addNode(shape({id,type,name:labels[type],position:{x:point.x,y:point.y},config}))
   select(id)
 }
@@ -57,7 +62,7 @@ function remove(){
 }
 function insert(v:string){
   if(!item.value)return
-  const key=item.value.type==='end'?'output':'prompt'
+  const key=item.value.type==='end'?'output':item.value.type==='knowledgeRetrieval'?'query':'prompt'
   item.value.config[key]=(item.value.config[key]??'')+v
 }
 function resetRun(){
@@ -90,6 +95,8 @@ function load(){
 async function save(){
   const canvas=adapter.read()
   if(canvas.nodes.some(n=>n.type==='llm'&&!validParams(n.config)))throw Error('请检查模型参数')
+  if(canvas.nodes.some(n=>n.type==='knowledgeRetrieval'&&(!n.config.kbId||!n.config.query?.trim()||
+    !Number.isInteger(n.config.topK??5)||(n.config.topK??5)<1)))throw Error('请选择知识库，填写问题和正整数召回数量')
   const data=await props.api<{canvasVersion:number}>(path+'/canvas','PUT',{canvasVersion:store.version,canvas})
   if(!surface.value)return
   store.version=data.canvasVersion
@@ -101,8 +108,14 @@ function frame(name:string,d:Frame,inputs:Record<string,unknown>){
   const node=graph.getCellById(d.nodeId)
   if(name==='nodeStarted'){
     const n=node.getData<Item>()
-    const resolve=(s='')=>s.replace(/\{\{(\w+)\.(\w+)\}\}/g,(_,id,key)=>String((store.results[id]?.output as Record<string,unknown>)?.[key]??''))
+    const resolve=(s='')=>s.replace(/\{\{(\w+)\.(\w+)\}\}/g,(_,id,key)=>{
+      const value=(store.results[id]?.output as Record<string,unknown>)?.[key]
+      if(key==='chunks'&&Array.isArray(value))
+        return value.map(hit=>'来源：'+hit.metadata.filename+'\n'+hit.content+'\n').join('')
+      return String(value??'')
+    })
     const input=n.type==='start'?inputs:n.type==='end'?resolve(n.config.output):
+      n.type==='knowledgeRetrieval'?{query:resolve(n.config.query),topK:n.config.topK??5}:
       {systemPrompt:resolve(n.config.systemPrompt),prompt:resolve(n.config.prompt)}
     store.results[d.nodeId]={input,status:d.status,text:''}
   }
@@ -193,7 +206,15 @@ onUnmounted(()=>{controller?.abort();graph.dispose()})
             <button @click="(item.config.variables??=[]).push({name:'',type:'string',required:true})">添加变量</button>
           </template>
           <template v-else>
-            <template v-if="item.type==='llm'">
+            <template v-if="item.type==='knowledgeRetrieval'">
+              <label>知识库<select v-model="item.config.kbId">
+                <option v-for="b in bases" :key="b.kbId" :value="b.kbId" :disabled="['LOCKED','MIGRATING'].includes(b.status)">{{ b.name }} {{ b.status==='LOCKED'?'已锁定':b.status==='MIGRATING'?'迁移中':b.status==='DEPRECATING'?'即将停用 '+b.disableAt:'' }}</option>
+              </select></label>
+              <label>问题模板<textarea v-model="item.config.query"/></label>
+              <label>召回数量<input v-model.number="item.config.topK" type="number" min="1" placeholder="5"></label>
+              <small>将 chunks 插入下游提示词，可按相似度顺序引用文件名和正文。</small>
+            </template>
+            <template v-else-if="item.type==='llm'">
               <label>聊天模型<select v-model="item.config.modelId">
                 <option v-if="unavailable" :value="item.config.modelId">{{ binding?.name || item.config.modelId }} · 原引用</option>
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} {{ m.isDefault?'· 默认':'' }}</option>
