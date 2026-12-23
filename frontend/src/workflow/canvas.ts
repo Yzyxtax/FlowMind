@@ -1,12 +1,12 @@
 import type {Graph} from '@antv/x6'
 export type Variable={name:string,type:string,required:boolean}
 export type Item={
-  id:string,type:'start'|'llm'|'end',name:string,position:{x:number,y:number},
-  config:{variables?:Variable[],modelId?:string,prompt?:string,systemPrompt?:string,temperature?:number,maxTokens?:number,output?:string}
+  id:string,type:'start'|'knowledgeRetrieval'|'llm'|'end',name:string,position:{x:number,y:number},
+  config:{kbId?:string,query?:string,topK?:number,variables?:Variable[],modelId?:string,prompt?:string,systemPrompt?:string,temperature?:number,maxTokens?:number,output?:string}
 }
 export type Canvas={schemaVersion:string,viewport:{x:number,y:number,zoom:number},nodes:Item[],
   edges:{id:string,source:string,target:string,sourcePort:string,targetPort:string}[]}
-export const labels={start:'开始',llm:'大语言模型',end:'结束'}
+export const labels={start:'开始',knowledgeRetrieval:'知识检索',llm:'大语言模型',end:'结束'}
 const port=(position:string)=>({position,attrs:{circle:{r:6,magnet:true,stroke:'#087c77',fill:'white',strokeWidth:2}}})
 export function shape(item:Item){
   const items=['input','output'].filter(p=>p==='input'?item.type!=='start':item.type!=='end')
@@ -37,7 +37,7 @@ export function upstream(c:Canvas,id:string){
   const seen=new Set([id])
   for(const target of seen) for(const e of c.edges) if(e.target===target) seen.add(e.source)
   return c.nodes.filter(n=>seen.has(n.id)&&n.id!==id).flatMap(n=>
-    (n.type==='start'?n.config.variables?.map(v=>v.name)??[]:['text']).map(key=>'{{'+n.id+'.'+key+'}}'))
+    (n.type==='start'?n.config.variables?.map(v=>v.name)??[]:n.type==='knowledgeRetrieval'?['chunks','count']:['text']).map(key=>'{{'+n.id+'.'+key+'}}'))
 }
 export function validParams({temperature:t,maxTokens:m}:Item['config']){
   return (t===undefined||t>=0&&t<=2)&&(m===undefined||Number.isInteger(m)&&m>0&&m<=2147483647)

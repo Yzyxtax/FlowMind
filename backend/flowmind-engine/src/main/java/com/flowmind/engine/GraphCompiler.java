@@ -17,7 +17,7 @@ public final class GraphCompiler {
     private final Map<String,Set<String>> ports;
 
     public GraphCompiler() {
-        this(Map.of("start",Set.of("output"),"llm",Set.of("output"),"end",Set.of()));
+        this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of()));
     }
 
     public GraphCompiler(Map<String,Set<String>> ports) {
@@ -102,6 +102,15 @@ public final class GraphCompiler {
                             || matches(v.get("defaultValue"),kind)),id+".variables."+name);
                 }
             }
+            if (type.equals("knowledgeRetrieval")) {
+                String kb=required(config,"kbId");
+                check(kb.matches("[1-9][0-9]{0,18}") && (kb.length()<19 || kb.compareTo("9223372036854775807")<=0),id+".kbId");
+                var k=config.path("topK");
+                check(!config.has("topK") || k.isIntegralNumber() && k.canConvertToInt() && k.intValue()>0,id+".topK");
+                templates.put("query",parse(required(config,"query"),fields,id+".query"));
+                fields.put(id+".chunks","array");
+                fields.put(id+".count","number");
+            }
             if (type.equals("llm")) {
                 String model=required(config,"modelId");
                 check(model.matches("[1-9][0-9]{0,18}") && (model.length()<19 || model.compareTo("9223372036854775807")<=0),id+".modelId");
@@ -154,6 +163,12 @@ public final class GraphCompiler {
                     else value=value.path(key);
                     check(!value.isMissingNode(),field);
                 }
+                if (part.path.size()==2 && part.path.get(1).equals("chunks") && value.isArray()
+                        && (field.endsWith(".prompt") || field.endsWith(".systemPrompt"))) {
+                    for(var hit:value) out.append("来源：").append(hit.at("/metadata/filename").asText())
+                            .append("\n").append(hit.path("content").asText()).append("\n");
+                    continue;
+                }
                 check(!value.isNull() && (parts.size()!=1 || value.isTextual()),field);
                 out.append(value.isTextual()?value.textValue():value.toString());
             }
@@ -171,7 +186,7 @@ public final class GraphCompiler {
             var kind=fields.get(path.get(0)+"."+path.get(1));
             check(kind!=null,field+" 引用");
             if (path.size()>2) check(kind.equals(Character.isDigit(path.get(2).charAt(0))?"array":"object"),field);
-            else if (matcher.start()==0 && matcher.end()==text.length()) check(kind.equals("string"),field);
+            else if (matcher.start()==0 && matcher.end()==text.length()) check(kind.equals("string") || kind.equals("array") && path.get(1).equals("chunks") && (field.endsWith(".prompt") || field.endsWith(".systemPrompt")),field);
             parts.add(new Part("",path));
             from=matcher.end();
         }
