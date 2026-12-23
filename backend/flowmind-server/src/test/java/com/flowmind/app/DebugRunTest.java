@@ -16,7 +16,7 @@ class DebugRunTest {
             var engine=mock(Workflow.class);
             var entered=new CountDownLatch(1);
             var interrupted=new CountDownLatch(1);
-            when(engine.run(anyList(),any(),any())).thenAnswer(call->{
+            when(engine.run(anyList(),any(),any(),anyLong())).thenAnswer(call->{
                 entered.countDown();
                 try { Thread.sleep(10000); }
                 catch (InterruptedException e) { interrupted.countDown(); }

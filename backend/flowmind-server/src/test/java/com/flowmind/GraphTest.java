@@ -60,6 +60,9 @@ class GraphTest {
         var nodes=(ArrayNode)graph.get("nodes");
         nodes.add(((ObjectNode)nodes.get(1)).deepCopy().put("id","fork").put("type","fork"));
         nodes.add(((ObjectNode)nodes.get(1)).deepCopy().put("id","join").put("type","variableAggregator"));
+        ((ObjectNode)nodes.get(4)).putObject("config").putArray("candidates")
+                .add(JSON.readTree("{\"edgeId\":\"fork yes join\",\"value\":\"{{s.q}}\"}"))
+                .add(JSON.readTree("{\"edgeId\":\"m2 output join\",\"value\":\"{{m2.text}}\"}"));
         nodes.add(((ObjectNode)nodes.get(1)).deepCopy().put("id","m2"));
         ((ObjectNode)graph.at("/nodes/2/config")).put("output","{{s.q}}");
         var edges=(ArrayNode)graph.get("edges");

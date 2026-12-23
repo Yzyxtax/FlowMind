@@ -33,13 +33,16 @@ public class DebugController {
         this.accounts=accounts;
         this.db=db;
         this.engine=new Workflow(beans);
+        if (!beans.stream().map(b->b.getClass().getAnnotation(Workflow.NodeType.class).value()).toList()
+                .containsAll(List.of("ifElse","variableAggregator","httpRequest","knowledgeRetrieval")))
+            throw new IllegalStateException("缺少内置节点");
         this.json=json;
     }
 
     public record Request(@Schema(description="已保存的草稿版本",example="1") @NotNull @PositiveOrZero Long canvasVersion,
                           @Schema(description="开始节点声明的变量对象",type="object",example="{\"query\":\"你好\"}") @NotNull ObjectNode inputs) {}
     public record NodeTrace(@Schema(description="节点标识") String nodeId,@Schema(description="节点类型") String type,
-                            @Schema(description="终态") String status,@Schema(description="耗时毫秒") long durationMs,
+                            @Schema(description="节点终态",allowableValues={"SUCCEEDED","FAILED","SKIPPED","CANCELLED"}) String status,@Schema(description="耗时毫秒，跳过为 0") long durationMs,
                             @Schema(description="失败分类",nullable=true) String code) {}
     public record Trace(@Schema(description="运行标识") String traceId,@Schema(description="应用 ID") String appId,
                         @Schema(description="调试时草稿版本") long canvasVersion,@Schema(description="执行状态") String status,
@@ -50,8 +53,8 @@ public class DebugController {
     public static class TraceResult extends Envelope<Trace> {}
 
     @PostMapping("/apps/{appId}/debug/run")
-    @Operation(operationId="debugWorkflow",summary="试运行工作流草稿",description="仅应用所有者。建连前校验草稿版本、图及输入，冲突请重新加载。建连后总时限 60 秒，断连取消。")
-    @ApiResponse(responseCode="200",description="每帧 event 为事件名，data 为单行 JSON。workflowStarted(traceId)，nodeStarted(nodeId,status)，textChunk(nodeId,text)，nodeFinished(nodeId,status,durationMs,outputs 或 code)，最终 workflowFinished(traceId,result.answer,durationMs) 或 workflowFailed(traceId,code,message)。",
+    @Operation(operationId="debugWorkflow",summary="试运行工作流草稿",description="仅应用所有者。建连前校验草稿版本、图、分支作用域、聚合入边及输入，冲突请重新加载。总时限 60 秒，断连取消。HTTP 限管理员允许的公网 HTTPS，最长 30 秒，不跟随重定向、不重试。")
+    @ApiResponse(responseCode="200",description="每帧 event 为事件名，data 为单行 JSON。workflowStarted(traceId)，nodeStarted(nodeId,status)，textChunk(nodeId,text)，nodeFinished(nodeId,status,durationMs)，成功附 outputs（条件 conditionResult、HTTP status/body、聚合 merged），失败附 code。SKIPPED 仅有结束事件，耗时 0。最终 workflowFinished(traceId,result.answer,durationMs) 或 workflowFailed(traceId,code,message)。HTTP_TARGET_DENIED 检查允许列表与地址，HTTP_TIMEOUT 检查服务耗时，NO_AGGREGATE_VALUE 检查激活入边字段。",
             content=@Content(mediaType="text/event-stream",schema=@Schema(type="string")))
     @ApiResponse(responseCode="400",description="40001 参数、画布或输入无效，请修正后重试",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
     @ApiResponse(responseCode="401",description="40101 登录失效，请重新登录",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))

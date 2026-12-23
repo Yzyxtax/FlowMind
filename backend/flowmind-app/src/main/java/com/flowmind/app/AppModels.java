@@ -22,8 +22,8 @@ public final class AppModels {
             """)
     public record Canvas(
             @Schema(description = "画布协议版本", allowableValues = "1.0") String schemaVersion,
-            @Schema(description = "节点列表，可为空数组") List<Map<String,Object>> nodes,
-            @Schema(description = "连线列表，可为空数组") List<Map<String,Object>> edges,
+            @Schema(description = "节点含 id、type、name、position、config。ifElse 使用 left、operator（eq/ne/gt/gte/lt/lte）、right。httpRequest 使用 method（GET/POST）、精确允许的 HTTPS url、可选 query 对象、静态 headers（Accept、Accept-Language、Content-Type 仅 application/json）、POST JSON body。variableAggregator 的 candidates 按顺序逐入边配置 edgeId 和完整引用 value。业务 ID 为字符串。") List<Map<String,Object>> nodes,
+            @Schema(description = "连线含 id、source、sourcePort（ifElse 分别为 true、false，其余为 output）、target、targetPort（input）。仅聚合允许多入边。") List<Map<String,Object>> edges,
             @Schema(description = "视口位置 x、y 和缩放比例 zoom") Map<String,Object> viewport) {}
 
     public static class AppsResult extends Envelope<List<ApplicationInfo>> {}

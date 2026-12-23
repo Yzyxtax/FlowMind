@@ -53,6 +53,9 @@ class StartupTest {
         assertEquals("工作流调试",debug.at("/tags/0").asText());
         assertEquals("appId",debug.at("/parameters/0/name").asText());
         assertTrue(debug.at("/responses/200/content").has("text/event-stream"));
+        assertTrue(debug.at("/security/0").has("loginToken"));
+        for(String token:java.util.List.of("SKIPPED","conditionResult","merged","HTTP_TIMEOUT","HTTP_TARGET_DENIED"))
+            assertTrue(debug.at("/responses/200/description").asText().contains(token));
         assertTrue(debug.at("/responses/409/description").asText().contains("40901"));
         assertTrue(debug.at("/requestBody/content/application~1json/schema/$ref").asText().endsWith("/Request"));
         var trace = paths.get("/api/v1/logs/traces/{traceId}").get("get");
@@ -87,9 +90,15 @@ class StartupTest {
         assertTrue(op.at("/responses/200/content/application~1json/schema/$ref").asText().endsWith("/EmptyResult"));
         assertTrue(spec.at("/components/schemas/ModelView/properties/status/enum").toString().contains("DEPRECATING"));
         var save = paths.get("/api/v1/apps/{id}/canvas").get("put");
+        assertTrue(save.path("description").asText().contains("GET/POST"));
+        assertTrue(save.at("/security/0").has("loginToken"));
         assertTrue(save.at("/responses/409/description").asText().contains("40901"));
         var schemas = spec.at("/components/schemas");
         assertTrue(schemas.at("/Canvas/properties").has("viewport"));
+        for(String token:java.util.List.of("ifElse","variableAggregator","edgeId","httpRequest"))
+            assertTrue(schemas.at("/Canvas/properties/nodes/description").asText().contains(token));
+        assertTrue(schemas.at("/Canvas/properties/edges/description").asText().contains("sourcePort"));
+        assertTrue(schemas.at("/NodeTrace/properties/status/enum").toString().contains("SKIPPED"));
         assertTrue(schemas.at("/Credentials/properties/password/writeOnly").asBoolean());
         assertTrue(schemas.at("/LoginResult/properties/data").toString().contains("/Login"), schemas.get("LoginResult")::toString);
         assertTrue(schemas.at("/AppsResult/properties/data").toString().contains("/ApplicationInfo"));

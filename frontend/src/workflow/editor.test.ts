@@ -4,6 +4,8 @@ import {createPinia} from 'pinia'
 import {it,vi,expect} from 'vitest'
 import Editor from './Editor.vue'
 import sample from './sample.json'
+import order from '../../../backend/flowmind-server/src/test/resources/m6-order.json'
+import {candidates,shape,upstream,type Canvas} from './canvas'
 
 // Keep the X6 model while replacing the SVG view in jsdom.
 vi.mock('@antv/x6',async importOriginal=>{
@@ -43,5 +45,70 @@ it('M4-2/4 preserves retired IDs and local edits on conflict',async()=>{
     expect(body.canvas.nodes[3].name).toBe('本地修改')
     expect(input.value).toBe('本地修改')
     expect(root.textContent).toContain('v4')
+  }finally{app.unmount()}
+})
+
+it('M6-1 restricts references by edge and clears reconnected bindings',()=>{
+  const c=structuredClone(order) as Canvas
+  const merge=c.nodes[5]
+  expect(shape(c.nodes[1]).ports.items.map(p=>p.id)).toEqual(['input','true','false'])
+  expect(upstream(c,'end')).toEqual(['{{start.orderId}}','{{check.conditionResult}}','{{merge.merged}}'])
+  expect(upstream(c,'merge','e5')).toContain('{{lookup.body}}')
+  expect(upstream(c,'merge','e6')).not.toContain('{{lookup.body}}')
+  expect(candidates(c,merge,'e5')).toEqual([{edgeId:'e6',value:'{{ask.text}}'},{edgeId:'e5',value:''}])
+  c.edges.splice(4,1)
+  expect(candidates(c,merge)).toEqual([{edgeId:'e6',value:'{{ask.text}}'}])
+})
+
+it('M6-2/3 restores order config and renders skipped nodes without start events',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:order,canvasVersion:1})
+    .mockResolvedValueOnce([]).mockResolvedValueOnce({canvasVersion:2})
+  const frames=[
+    ['workflowStarted',{traceId:'t'}],['nodeFinished',{nodeId:'lookup',status:'SKIPPED',durationMs:0}],
+    ['nodeFinished',{nodeId:'answer',status:'SKIPPED',durationMs:0}],
+    ['nodeStarted',{nodeId:'ask',status:'RUNNING'}],
+    ['nodeFinished',{nodeId:'ask',status:'SUCCEEDED',durationMs:1,outputs:{text:'请补充订单号'}}],
+    ['workflowFinished',{result:{answer:'请补充订单号'}}],
+  ].map(([event,data])=>'event:'+event+'\ndata:'+JSON.stringify(data)+'\n\n').join('')
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(frames)))
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  app.mount(root)
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
+    root.querySelector<HTMLButtonElement>('button.primary')!.click()
+    await vi.waitFor(()=>expect(root.textContent).toContain('请补充订单号'))
+    expect(root.textContent).toContain('lookup · SKIPPED 0 ms')
+    expect(root.textContent).toContain('ask · SUCCEEDED 1 ms')
+    expect(api.mock.calls[2][2].canvas).toEqual(order)
+  }finally{app.unmount();vi.unstubAllGlobals()}
+})
+
+it('M6-2 rejects malformed JSON and saves typed POST fields',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:sample,canvasVersion:1})
+    .mockResolvedValueOnce([]).mockResolvedValueOnce({canvasVersion:2})
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  app.mount(root)
+  const click=(text:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(text))!.click()
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
+    click('＋ HTTP 请求')
+    await nextTick()
+    const method=root.querySelector('select')!
+    method.value='POST'
+    method.dispatchEvent(new Event('change'))
+    await nextTick()
+    const body=root.querySelectorAll('textarea')[2]
+    body.value='{'
+    body.dispatchEvent(new Event('input'))
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('请修正'))
+    expect(api).toHaveBeenCalledTimes(2)
+    body.value='{"id":"{{start.query}}","list":[false,0]}'
+    body.dispatchEvent(new Event('input'))
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('已保存 v2'))
+    expect(api.mock.calls[2][2].canvas.nodes[3].config).toMatchObject({method:'POST',body:JSON.parse(body.value)})
   }finally{app.unmount()}
 })

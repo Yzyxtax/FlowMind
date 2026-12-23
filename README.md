@@ -1,5 +1,13 @@
 # FlowMind
 
+## M6 分支、HTTP 与聚合（v0.7.0）
+
+在[我的应用](http://127.0.0.1:5173/#/apps)编辑草稿。条件分支右上为真、右下为假。两条路径分别接到变量聚合节点，为每条入边选择一个完整变量引用。结束节点读取聚合结果，例如 `{{variableAggregator.merged}}`。试运行时，未选中的路径显示 SKIPPED，不调用模型、检索或业务接口。
+
+管理员通过后端环境变量 `FLOWMIND_HTTP_URLS` 配置逗号分隔的完整公网 HTTPS 地址，默认不允许访问任何目标。精确匹配到路径，查询参数单独填写。仅支持 GET 和 POST，不跟随重定向，不重试。请勿在画布中填写凭据。单次请求最长 30 秒，受工作流剩余时间限制。沿用画布协议 1.0 和数据库 V6。
+
+详见 [M6 验收教程](docs/development/M6-验收教程.md)及[订单回归样本](backend/flowmind-server/src/test/resources/m6-order.json)。样本中的模型 ID 和地址仅供模拟测试。
+
 ## M5 知识库与 RAG（v0.6.0）
 
 启动单实例后端，Flyway 自动应用 V6。配置可持久化的 FLOWMIND_STORAGE 目录（默认 ~/.flowmind/documents），备份时同时保留原文件、数据库与模型主密钥。管理员准备 1024 维向量模型和聊天模型。
