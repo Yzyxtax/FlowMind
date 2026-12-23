@@ -1,0 +1,22 @@
+{
+  "schemaVersion":"1.0",
+  "viewport":{"x":0,"y":0,"zoom":1},
+  "nodes":[
+    {"id":"start","name":"开始","type":"start","position":{"x":0,"y":150},"config":{"variables":[{"name":"orderId","type":"string","required":false,"defaultValue":""}]}},
+    {"id":"check","name":"有订单号","type":"ifElse","position":{"x":240,"y":150},"config":{"left":"{{start.orderId}}","operator":"ne","right":""}},
+    {"id":"lookup","name":"查询订单","type":"httpRequest","position":{"x":480,"y":0},"config":{"method":"GET","url":"https://example.org/orders","query":{"id":"{{start.orderId}}"}}},
+    {"id":"answer","name":"整理结果","type":"llm","position":{"x":720,"y":0},"config":{"modelId":"1","prompt":"说明订单状态：{{lookup.body.status}}"}},
+    {"id":"ask","name":"补充信息","type":"llm","position":{"x":720,"y":300},"config":{"modelId":"1","prompt":"请用户提供订单号。"}},
+    {"id":"merge","name":"合并回答","type":"variableAggregator","position":{"x":960,"y":150},"config":{"candidates":[{"edgeId":"e5","value":"{{answer.text}}"},{"edgeId":"e6","value":"{{ask.text}}"}]}},
+    {"id":"end","name":"结束","type":"end","position":{"x":1200,"y":150},"config":{"output":"{{merge.merged}}"}}
+  ],
+  "edges":[
+    {"id":"e1","source":"start","sourcePort":"output","target":"check","targetPort":"input"},
+    {"id":"e2","source":"check","sourcePort":"true","target":"lookup","targetPort":"input"},
+    {"id":"e3","source":"check","sourcePort":"false","target":"ask","targetPort":"input"},
+    {"id":"e4","source":"lookup","sourcePort":"output","target":"answer","targetPort":"input"},
+    {"id":"e5","source":"answer","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"e6","source":"ask","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"e7","source":"merge","sourcePort":"output","target":"end","targetPort":"input"}
+  ]
+}
