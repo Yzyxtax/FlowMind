@@ -94,7 +94,7 @@
 | 知识检索 knowledgeRetrieval | 问题、知识库、topK | 检索相关片段 | chunks、count |
 | 大模型 llm | 模型、提示词、上游变量 | 渲染提示词并调用模型 | text、usage |
 | 条件判断 ifElse | 两个值、比较运算符 | 选择 true 或 false 出口 | conditionResult |
-| HTTP 请求 httpRequest | 已允许的地址、方法和参数 | 调用外部业务接口 | status、body |
+| HTTP 请求 httpRequest | 管理员允许的公网 HTTPS 地址、GET 或 POST、查询参数、受限静态请求头、可选 POST JSON 请求体 | 调用外部业务接口，禁止重定向，不自动重试 | status、body |
 | 变量聚合 variableAggregator | 按优先级排列的分支变量 | 取首个已执行分支提供的值 | merged |
 | 结束 end | 文本或上游变量 | 确定最终回答 | output |
 
