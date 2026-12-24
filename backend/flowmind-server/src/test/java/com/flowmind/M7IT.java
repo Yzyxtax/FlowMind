@@ -1,0 +1,283 @@
+package com.flowmind;
+
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.*;
+import com.flowmind.ai.*;
+import com.flowmind.app.RunMaintenance;
+import com.flowmind.system.Accounts;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.*;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties="server.address=127.0.0.1")
+@AutoConfigureMockMvc
+class M7IT {
+    @MockitoSpyBean JdbcTemplate db;
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+    @Autowired RunMaintenance maintenance;
+    @MockitoSpyBean Accounts accounts;
+    @MockitoBean ModelGateway gateway;
+    @MockitoBean ModelRegistry registry;
+    final long id=IdWorker.getId();
+    final String path="/api/v1/apps/"+id;
+    final String chat="/openapi/v1/chat-messages";
+    final ModelGateway.Endpoint endpoint=new ModelGateway.Endpoint("https://mock.invalid","test","unused",5000);
+    ObjectNode draft;
+
+    @BeforeEach void setup() throws Exception {
+        assertTrue(db.queryForObject("select current_database()",String.class).startsWith("flowmind_test_"));
+        db.update("insert into sys_user(id,username,password_hash,role) values(?,?,?,'DEVELOPER')",id,"m7"+id,"disabled");
+        db.update("insert into app(id,owner_id,name) values(?,?,'m7')",id,id);
+        db.update("""
+                insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,timeout_ms,created_by)
+                values(?,?,'CHAT','test','https://mock.invalid','unused','test',5000,?)
+                """,id,"test"+id,id);
+        draft=GraphTest.draft();
+        ((ObjectNode)draft.at("/nodes/1/config")).put("modelId",""+id);
+        db.update("insert into app_canvas(id,app_id,canvas_json) values(?,?,?::jsonb)",id,id,draft.toString());
+        doReturn(id).when(accounts).current();
+        when(registry.resolve(ModelRegistry.Kind.CHAT,id)).thenReturn(endpoint);
+        when(gateway.stream(eq(endpoint),anyString(),isNull(),isNull(),isNull(),any())).thenAnswer(call->{
+            Consumer<String> sink=call.getArgument(5);
+            String prompt=call.getArgument(1);
+            sink.accept(prompt);
+            return new ModelGateway.Completion(prompt,3);
+        });
+    }
+
+    JsonNode request(MockHttpServletRequestBuilder req,int status) throws Exception {
+        return mapper.readTree(mvc.perform(req).andExpect(status().is(status)).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    MockHttpServletRequestBuilder body(String url,Object data) throws Exception {
+        return post(url).contentType("application/json").content(mapper.writeValueAsBytes(data));
+    }
+
+    JsonNode publish(int version,int status) throws Exception {
+        return request(body(path+"/publish",Map.of("canvasVersion",version)),status).path("data");
+    }
+
+    MockHttpServletRequestBuilder ask(String key,String mode,String q) throws Exception {
+        return body(chat,Map.of("responseMode",mode,"inputs",Map.of("q",q))).header("Authorization","Bearer "+key);
+    }
+
+    String stream(String key) throws Exception {
+        var req=mvc.perform(ask(key,"streaming","hi")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        req.getAsyncResult(10000);
+        String frames=mvc.perform(asyncDispatch(req)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(frames.startsWith("event:workflowStarted"));
+        assertFalse(frames.contains("nodeId") || frames.contains("nodeStarted") || frames.contains("nodeFinished"));
+        return frames;
+    }
+
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
+
+    @Test void responseDeclaresUtf8ForLegacyClients() throws Exception {
+        String key=publish(0,200).required("apiKey").asText();
+        String text="工作流中文测试";
+        try(var client=java.net.http.HttpClient.newHttpClient()) {
+            var checks=new ArrayList<org.junit.jupiter.api.function.Executable>();
+            for(String mode:List.of("blocking","streaming","invalid")) {
+                String body=mapper.writeValueAsString(Map.of("inputs",Map.of("q",text),"responseMode",mode));
+                var req=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"+port+chat))
+                        .timeout(java.time.Duration.ofSeconds(10))
+                        .header("Authorization","Bearer "+key)
+                        .header("Content-Type","application/json; charset=utf-8")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build();
+                var response=client.send(req,java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(mode.equals("invalid")?400:200,response.statusCode());
+                String header=response.headers().firstValue("Content-Type").orElseThrow();
+                var type=org.springframework.http.MediaType.parseMediaType(header);
+                assertEquals(mode.equals("streaming")?"event-stream":"json",type.getSubtype());
+                var decoded=new String(response.body(),java.nio.charset.StandardCharsets.UTF_8);
+                if(mode.equals("blocking")) assertEquals(text,mapper.readTree(decoded).at("/data/answer").asText());
+                if(mode.equals("streaming")) {
+                    assertTrue(decoded.contains("\"text\":\""+text+"\""));
+                    assertTrue(decoded.contains("\"answer\":\""+text+"\""));
+                }
+                checks.add(()->assertEquals(java.nio.charset.StandardCharsets.UTF_8,type.getCharset(),mode+" "+header));
+            }
+            assertAll(checks);
+        }
+    }
+
+    @Test void keyFailureRollsBackSnapshotAndPointer() throws Exception {
+        doThrow(new IllegalStateException("simulated key failure")).when(db)
+                .update(startsWith("insert into app_api_key"),any(Object[].class));
+        publish(0,500);
+        assertNull(db.queryForObject("select active_release_version from app where id=?",Integer.class,id));
+        assertEquals(0,db.queryForObject("select count(*) from app_release where app_id=?",Integer.class,id));
+        assertEquals(0,db.queryForObject("select count(*) from app_api_key where app_id=?",Integer.class,id));
+    }
+
+    @Test void expiredChatAndInvalidRequests() throws Exception {
+        String key=publish(0,200).required("apiKey").asText();
+        request(ask("invalid","blocking","hi"),401);
+        request(ask(key,"unknown","hi"),400);
+        request(body(chat,Map.of("responseMode","blocking","inputs",Map.of("other","hidden")))
+                .header("Authorization","Bearer "+key),400);
+        db.update("update model_config set disable_at=now()-interval '1 minute' where id=?",id);
+        when(registry.resolve(ModelRegistry.Kind.CHAT,id)).thenThrow(new com.flowmind.common.Result.Failure(40402,"private-marker"));
+        publish(0,409);
+        var failure=request(ask(key,"blocking","hi"),503);
+        assertFalse(failure.toString().contains("private-marker"));
+        var detail=request(get("/api/v1/logs/traces/"+failure.path("traceId").asText()),200);
+        assertEquals("MODEL_DISABLED",detail.at("/data/code").asText());
+        assertEquals("FAILED",detail.at("/data/nodes/1/status").asText());
+        verifyNoInteractions(gateway);
+    }
+
+    @Test void releaseRotationAndRetention() throws Exception {
+        publish(1,409);
+        db.update("update model_config set disable_at=now()+interval '1 day' where id=?",id);
+        var first=publish(0,200);
+        assertEquals(1,first.path("warnings").size());
+        String key=first.required("apiKey").asText();
+        var overview=request(get(path+"/releases"),200).path("data");
+        assertFalse(overview.toString().contains(key));
+        String keyId=overview.at("/keys/0/id").textValue();
+        assertNotNull(keyId);
+        assertTrue(stream(key).contains("event:textChunk"));
+        ((ObjectNode)draft.at("/nodes/2/config")).put("output","新版 {{m.text}}");
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",draft))),200);
+        assertEquals("hi",request(ask(key,"blocking","hi"),200).at("/data/answer").asText());
+        assertTrue(publish(1,200).path("apiKey").isNull());
+        var frames=stream(key);
+        assertFalse(frames.contains("textChunk"));
+        assertTrue(frames.contains("新版 hi"));
+        request(body(path+"/rollback",Map.of("releaseVersion",1)),200);
+        var answer=request(ask(key,"blocking","hi"),200);
+        assertEquals("hi",answer.at("/data/answer").asText());
+        String trace=answer.required("traceId").asText();
+        String url="/api/v1/logs/traces/"+trace;
+        var detail=request(get(url),200).path("data");
+        assertEquals(1,detail.path("releaseVersion").asInt());
+        assertEquals(keyId,detail.path("apiKeyId").textValue());
+        assertEquals(3,detail.path("nodes").size());
+        assertEquals(3,detail.at("/nodes/1/totalTokens").asInt());
+        assertEquals(trace,request(get("/api/v1/logs?appId="+id),200).at("/data/0/traceId").asText());
+        assertEquals(3,publish(1,200).path("releaseVersion").asInt());
+        assertEquals(0,db.queryForObject("""
+                select count(*) from workflow_node_run n join workflow_run r on r.id=n.run_id
+                where r.app_id=? and (n.inputs is not null or n.outputs is not null)
+                """,Integer.class,id));
+        doReturn(id+1).when(accounts).current();
+        request(get(url),403);
+        request(body(path+"/rollback",Map.of("releaseVersion",1)),403);
+        request(get(path+"/releases"),403);
+        doReturn(id).when(accounts).current();
+        var other=request(body(path+"/keys",Map.of("name","rotation")),200).at("/data/apiKey").asText();
+        request(delete(path+"/keys/"+keyId),200);
+        request(ask(key,"blocking","hi"),401);
+        db.update("update app_api_key set qpm_limit=1 where app_id=?",id);
+        request(ask(other,"blocking","hi"),200);
+        request(ask(other,"blocking","hi"),429);
+        db.update("update model_config set enabled=false where id=?",id);
+        publish(1,409);
+        request(body(path+"/rollback",Map.of("releaseVersion",1)),409);
+        assertTrue(db.queryForObject("select bool_or(body like '%线上%' and body like '%草稿%') from user_notice where recipient_id=?",Boolean.class,id));
+        db.update("update workflow_node_run set finished_at=now()-interval '8 days' where run_id=(select id from workflow_run where trace_id=?)",trace);
+        maintenance.clean();
+        assertEquals(0,request(get(url),200).at("/data/nodes").size());
+        db.update("update workflow_run set status='RUNNING',finished_at=null where trace_id=?",trace);
+        maintenance.afterPropertiesSet();
+        assertEquals("INTERRUPTED",request(get(url),200).at("/data/code").asText());
+        db.update("update workflow_run set finished_at=now()-interval '31 days' where trace_id=?",trace);
+        maintenance.clean();
+        request(get(url),403);
+        db.update("update app set deleted=true where id=?",id);
+        request(ask(other,"blocking","hi"),401);
+    }
+
+    @Test void inFlightSnapshotAndConcurrentPublish() throws Exception {
+        String key=publish(0,200).required("apiKey").asText();
+        var entered=new CountDownLatch(20);
+        var resume=new CountDownLatch(1);
+        doAnswer(call->{
+            entered.countDown();
+            assertTrue(resume.await(15,TimeUnit.SECONDS));
+            return new ModelGateway.Completion(call.getArgument(1),3);
+        }).when(gateway).stream(eq(endpoint),anyString(),isNull(),isNull(),isNull(),any());
+        try(var pool=Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls=new ArrayList<Future<JsonNode>>();
+            for(int i=0;i<20;i++) {
+                String q="q"+i;
+                calls.add(pool.submit(()->request(ask(key,"blocking",q),200)));
+            }
+            try {
+                assertTrue(entered.await(10,TimeUnit.SECONDS));
+                ((ObjectNode)draft.at("/nodes/2/config")).put("output","new:{{m.text}}");
+                request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                        Map.of("canvasVersion",0,"canvas",draft))),200);
+                var concurrent=pool.submit(()->publish(1,200));
+                assertEquals(Set.of(2,3),Set.of(publish(1,200).path("releaseVersion").asInt(),
+                        concurrent.get().path("releaseVersion").asInt()));
+            } finally { resume.countDown(); }
+            var traces=new HashSet<String>();
+            for(int i=0;i<20;i++) {
+                var r=calls.get(i).get();
+                assertEquals("q"+i,r.at("/data/answer").asText());
+                assertTrue(traces.add(r.path("traceId").asText()));
+            }
+            assertEquals(20,db.queryForObject("select count(*) from workflow_run where app_id=? and release_version=1 and status='SUCCEEDED'",Integer.class,id));
+            var latest=request(ask(key,"blocking","next"),200);
+            assertEquals("new:next",latest.at("/data/answer").asText());
+            assertEquals(3,request(get("/api/v1/logs/traces/"+latest.path("traceId").asText()),200).at("/data/releaseVersion").asInt());
+            var summary=request(get(path+"/releases?summary=true"),200).path("data");
+            assertEquals(1,summary.path("history").size());
+            assertEquals(3,summary.at("/history/0/releaseVersion").asInt());
+            assertEquals(0,summary.path("keys").size());
+            assertEquals(1,request(get(path+"/releases"),200).at("/data/keys").size());
+        }
+    }
+
+    @Test void migratedKnowledgeRecoversWithoutPublishing() throws Exception {
+        long replacement=IdWorker.getId();
+        for(long model:new long[]{id+1,replacement}) db.update("""
+                insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,timeout_ms,dimension,created_by)
+                values(?,?,'EMBEDDING','test','https://mock.invalid','unused','test',5000,1024,?)
+                """,model,"embedding"+model,id);
+        db.update("insert into knowledge_base(id,owner_id,name,embedding_model_id) values(?,?,'kb',?)",id,id,id+1);
+        var kb=(ObjectNode)draft.at("/nodes/1").deepCopy();
+        kb.put("type","knowledgeRetrieval").put("id","kb").putObject("config").put("kbId",""+id).put("query","{{s.q}}");
+        ((ArrayNode)draft.path("nodes")).insert(1,kb);
+        ((ObjectNode)draft.at("/edges/0")).put("target","kb");
+        ((ArrayNode)draft.path("edges")).addObject().put("id","c").put("source","kb").put("target","m")
+                .put("sourcePort","output").put("targetPort","input");
+        db.update("update app_canvas set canvas_json=?::jsonb where app_id=?",draft.toString(),id);
+        String key=publish(0,200).required("apiKey").asText();
+        db.update("update model_config set disable_at=now()-interval '1 minute' where id=?",id+1);
+        var failure=request(ask(key,"blocking","hi"),503);
+        assertFalse(failure.toString().contains("LOCKED"));
+        assertEquals("KNOWLEDGE_BASE_LOCKED",request(get("/api/v1/logs/traces/"+failure.path("traceId").asText()),200).at("/data/code").asText());
+        String failed=stream(key);
+        assertTrue(failed.contains("workflowFailed") && !failed.contains("LOCKED") && !failed.contains("workflowFinished"));
+        verifyNoInteractions(gateway);
+        publish(0,409);
+        db.update("update knowledge_base set migration_target_id=? where id=?",replacement,id);
+        request(body(path+"/rollback",Map.of("releaseVersion",1)),409);
+        db.update("update knowledge_base set migration_target_id=null,embedding_model_id=? where id=?",replacement,id);
+        when(registry.resolve(ModelRegistry.Kind.EMBEDDING,replacement)).thenReturn(endpoint);
+        float[] vector=new float[1024];
+        vector[0]=1;
+        when(gateway.embed(endpoint,"hi")).thenReturn(vector);
+        assertEquals("hi",request(ask(key,"blocking","hi"),200).at("/data/answer").asText());
+        assertEquals(1,request(get(path+"/releases"),200).at("/data/active").asInt());
+    }
+}

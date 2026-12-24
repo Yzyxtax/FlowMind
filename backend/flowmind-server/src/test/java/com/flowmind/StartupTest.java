@@ -58,6 +58,27 @@ class StartupTest {
             assertTrue(debug.at("/responses/200/description").asText().contains(token));
         assertTrue(debug.at("/responses/409/description").asText().contains("40901"));
         assertTrue(debug.at("/requestBody/content/application~1json/schema/$ref").asText().endsWith("/Request"));
+        assertEquals("bearer",spec.at("/components/securitySchemes/appKey/scheme").asText());
+        var chat=paths.get("/openapi/v1/chat-messages").get("post");
+        assertEquals("chatMessages",chat.path("operationId").asText());
+        assertTrue(chat.path("description").asText().contains("UTF-8"));
+        assertTrue(chat.at("/security/0").has("appKey"));
+        assertFalse(chat.toString().contains("loginToken"));
+        assertTrue(chat.at("/responses/200/content").has("text/event-stream"));
+        assertTrue(chat.at("/responses/200/content/application~1json/schema/$ref").asText().endsWith("/ChatResult"));
+        for(String status:Set.of("400","401","429","503")) assertTrue(chat.path("responses").has(status));
+        for(String action:Set.of("publish","rollback","keys","releases","keys/{keyId}")) {
+            var endpoint=paths.get("/api/v1/apps/{appId}/"+action)
+                    .get(action.equals("releases")?"get":action.contains("{")?"delete":"post");
+            assertEquals("应用发布与密钥",endpoint.at("/tags/0").asText());
+            assertEquals("appId",endpoint.at("/parameters/0/name").asText());
+            assertTrue(endpoint.at("/responses/200/content").has("application/json"));
+            if(endpoint.has("requestBody")) assertTrue(endpoint.path("responses").has("409"));
+        }
+        assertEquals("summary",paths.get("/api/v1/apps/{appId}/releases").at("/get/parameters/1/name").asText());
+        assertEquals("listWorkflowRuns",paths.get("/api/v1/logs").at("/get/operationId").asText());
+        assertEquals("string",spec.at("/components/schemas/KeyInfo/properties/id/type").asText());
+        assertTrue(spec.at("/components/schemas/Trace/properties/releaseVersion").isObject());
         var trace = paths.get("/api/v1/logs/traces/{traceId}").get("get");
         assertEquals("getDebugTrace",trace.get("operationId").asText());
         assertEquals("traceId",trace.at("/parameters/0/name").asText());

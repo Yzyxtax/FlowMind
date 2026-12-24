@@ -60,6 +60,7 @@ public class Models {
                             @Schema(description="停用原因",nullable=true) String disableReason,
                             @Schema(description="计划版本") long planVersion,
                             @Schema(description="去重应用数或知识库数") long dependencyCount,
+                            @Schema(description="受影响草稿应用数") long draftApps,
                             @Schema(description="受影响线上应用数") long liveApps,
                             @Schema(description="草稿及生效版本引用节点数") long nodeCount,
                             @Schema(description="已有绑定是否可调用") boolean enabled, @Schema(description="是否默认") boolean isDefault,
