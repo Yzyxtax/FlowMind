@@ -33,6 +33,7 @@ public class ModelLifecycle {
         for (var model : models) {
             model.put("dependencyCount",0);
             model.put("liveApps",0);
+            model.put("draftApps",0);
             model.put("nodeCount",0);
             byId.put((String)model.get("id"),model);
         }
@@ -49,10 +50,10 @@ public class ModelLifecycle {
                          then canvas->'nodes' else '[]'::jsonb end) node
                     where node->>'type'='llm'
                 )
-                select model,'CHAT',count(distinct id),count(distinct id) filter(where live),count(*)
+                select model,'CHAT',count(distinct id),count(distinct id) filter(where live),count(*),count(distinct id) filter(where not live)
                 from refs group by model
                 union all
-                select embedding_model_id::text,'EMBEDDING',count(*),0,0
+                select embedding_model_id::text,'EMBEDDING',count(*),0,0,0
                 from knowledge_base where not deleted group by embedding_model_id
                 """,rs -> {
             var model = byId.get(rs.getString(1));
@@ -60,6 +61,7 @@ public class ModelLifecycle {
                 model.put("dependencyCount",rs.getLong(3));
                 model.put("liveApps",rs.getLong(4));
                 model.put("nodeCount",rs.getLong(5));
+                model.put("draftApps",rs.getLong(6));
             }
         });
         return models;

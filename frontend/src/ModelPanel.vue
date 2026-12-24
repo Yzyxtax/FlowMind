@@ -5,7 +5,7 @@ type Kind = 'CHAT' | 'EMBEDDING'
 type Config = { type:Kind; name:string; modelName:string; baseUrl:string; timeoutMs:number }
 type Model = Config & { id:string; enabled:boolean; isDefault:boolean; maskedKey:string; dimension:number|null
   status:'ACTIVE'|'DEPRECATING'|'DISABLED'; planVersion:number; disableAt:string|null; disableReason:string|null
-  dependencyCount:number; liveApps:number; nodeCount:number }
+  dependencyCount:number; draftApps:number; liveApps:number; nodeCount:number }
 const { api } = defineProps<{api:<T>(path:string,method?:string,body?:unknown)=>Promise<T>}>()
 const presets = {
   CHAT: {modelName:'deepseek-flash',baseUrl:'https://api.deepseek.com'},
@@ -115,7 +115,7 @@ onMounted(()=>run(refresh))
     <h2>已保存配置 <button :disabled="busy" @click="editing='';run(refresh)">刷新</button></h2>
     <article v-for="item in entries" :key="item.id">
       <div><b>{{ item.name }}</b> · {{ item.isDefault?'默认 · ':'' }}<span :class="item.status">{{ labels[item.status] }}</span>
-        <small v-if="item.type==='CHAT'">关联 {{ item.dependencyCount }} 个应用（线上 {{ item.liveApps }} 个） · {{ item.nodeCount }} 个节点引用</small>
+        <small v-if="item.type==='CHAT'">关联 {{ item.dependencyCount }} 个应用（草稿 {{ item.draftApps }} 个，线上 {{ item.liveApps }} 个） · {{ item.nodeCount }} 个节点引用</small>
         <small v-else>关联 {{ item.dependencyCount }} 个知识库</small>
         <small v-if="item.disableAt">停用时间 {{ new Date(item.disableAt).toLocaleString() }}</small>
         <small v-if="item.disableReason">原因 · {{ item.disableReason }}</small>

@@ -1,5 +1,13 @@
 # FlowMind
 
+## M7 发布与外部调用（v0.8.0）
+
+在[我的应用](http://127.0.0.1:5173/#/apps)选择「发布与日志」，发布已保存的草稿。首次发布时请立即将一次性密钥保存到业务服务端。应用只存摘要和前缀，密钥丢失或泄露时请增发并吊销旧密钥。回滚只切换生效版本，保留草稿和密钥，已启动的调用继续使用原快照。
+
+业务服务端通过 Bearer 应用密钥调用 `POST /openapi/v1/chat-messages`，提交 `inputs` 和 `responseMode`（`blocking` 或 `streaming`）。默认每把密钥每分钟 60 次。JSON 和 SSE 响应显式声明 UTF-8。仅当结束节点直接引用单个模型的文本时转发增量。凭 traceId 查询调用日志，节点详情保留 7 天，摘要保留 30 天。
+
+继续使用数据库 V6 和画布协议 1.0。启动时会标记上次中断的运行，同一数据库仅启动一个后端实例。操作步骤、密钥轮换和调用示例见 [M7 验收教程](docs/development/M7-验收教程.md)。
+
 ## M6 分支、HTTP 与聚合（v0.7.0）
 
 在[我的应用](http://127.0.0.1:5173/#/apps)编辑草稿。条件分支右上为真、右下为假。两条路径分别接到变量聚合节点，为每条入边选择一个完整变量引用。结束节点读取聚合结果，例如 `{{variableAggregator.merged}}`。试运行时，未选中的路径显示 SKIPPED，不调用模型、检索或业务接口。
@@ -97,6 +105,31 @@ pnpm dev
 参照 .env.example 将变量设置到对应进程环境中。Spring 默认使用 dev，测试显式使用 test，prod 关闭文档与静态资源。修改 SERVER_PORT 时同步调整前端 API_TARGET。
 
 在 PowerShell 运行 `./scripts/check.ps1` 执行 Maven 验证、锁文件安装、ESLint、Vitest、类型检查和生产构建。后端测试与 Maven 共用 JVM，避免当前 Windows 环境的测试子进程启动失败。
+
+## 里程碑交付
+
+使用 PowerShell 7、Git 2.38+ 和已启动的本地 Compose 服务。每次提交前手动关闭 FlowMind 后端。检查脚本发现打包 JAR 被占用时会提示，不会关闭进程或更改目录结构。
+
+1. 确认整阶段人工验收通过，更新验收记录。核对当前功能分支、开发计划版本和所有待交付差异，仅暂存已审查的文件。未暂存的 Markdown 可留在工作区。其他未暂存或未跟踪的代码会阻止交付。
+2. 运行准备命令。下例为参数格式，实际执行时替换为已验收的功能分支与计划版本。
+
+```powershell
+$release = @{ Feature = 'feature/m7-1-release'; Version = 'v0.8.0' }
+./scripts/release.ps1 @release -Prepare
+```
+
+3. 准备通过后按任务提交，执行 `git status -sb` 和 `git diff --stat main...HEAD` 核对范围。脚本不自动暂存和提交。下列第一条命令会实际推送、合并和创建附注标签，第二条仅核验远程。
+
+```powershell
+./scripts/release.ps1 @release -Accepted
+./scripts/release.ps1 @release -VerifyOnly
+```
+
+准备阶段运行 `scripts/check.ps1` 和 `scripts/check-integration.ps1`。完整验证记录位于本地 Git 元数据目录，绑定功能分支、版本、Git 文件树和环境指纹，有效期 4 小时。变更验证范围或过期后重新全量检查。集成到 develop 后运行 `./scripts/check-integration.ps1 -Smoke`，覆盖 StartupTest 和 M6IT。若合并内容与已验收的文件树不同，先回到功能分支处理差异并复验。
+
+集成脚本使用本地 .env、临时 PostgreSQL 数据库和 Redis 逻辑库 14，请预留该库。完整回归发现后端的 M数字IT 测试，排除付费 ProviderIT。M5IT 仍在本机 flowmind 开发库创建并清理随机 schema。仅在开发环境执行。
+
+推送失败时脚本立即停止。按照输出先查远程引用，若提交已到达就跳过手动推送，否则执行给出的单条 `git push`。远程分歧时先核对，切勿强推。确认成功后以相同参数重新运行 `-Accepted`，已完成的步骤不会重复合并。可用 `./scripts/test-release.ps1` 在临时本地仓库演练失败和接续，不访问 GitHub。
 
 ## 数据服务
 
