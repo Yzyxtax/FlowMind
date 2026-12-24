@@ -10,6 +10,27 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DebugRunTest {
+    @Test void externalDisconnectDoesNotCancelOrReplay() throws Exception {
+        var db=mock(JdbcTemplate.class);
+        var engine=mock(Workflow.class);
+        var entered=new CountDownLatch(1);
+        var resume=new CountDownLatch(1);
+        when(engine.run(anyList(),any(),any(),anyLong())).thenAnswer(call->{
+            entered.countDown();
+            if(!resume.await(3,TimeUnit.SECONDS)) throw new CancellationException();
+            return "done";
+        });
+        var run=new DebugRun(db,List.of(),1,1,"test",1,2L,true);
+        run.start(engine,JsonNodeFactory.instance.objectNode(),5000);
+        assertTrue(entered.await(2,TimeUnit.SECONDS));
+        run.cancel();
+        resume.countDown();
+        assertEquals(0,run.awaitResult().code());
+        verify(engine,times(1)).run(anyList(),any(),any(),anyLong());
+        verify(db,times(1)).update(startsWith("update workflow_run"),eq("SUCCEEDED"),
+                anyLong(),isNull(),isNull(),isNull(),anyLong());
+    }
+
     @Test void interruptBlockedWorkerAndCommitOnce() throws Exception {
         for (boolean disconnect : new boolean[]{true,false}) {
             var db=mock(JdbcTemplate.class);

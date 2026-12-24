@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @OpenAPIDefinition(info = @Info(title = "FlowMind 管理台接口", version = "v1",
         description = "登录后使用 Bearer 凭证。业务 ID 按字符串传递，草稿版本为整数。"))
+@SecurityScheme(name = "appKey", type = SecuritySchemeType.HTTP, scheme = "bearer", description = "业务服务端应用密钥")
 @SecurityScheme(name = "loginToken", type = SecuritySchemeType.HTTP, scheme = "bearer")
 @SpringBootApplication
 @RestController

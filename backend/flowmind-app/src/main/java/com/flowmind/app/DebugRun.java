@@ -2,6 +2,7 @@ package com.flowmind.app;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.flowmind.common.Result;
 import com.flowmind.engine.GraphCompiler.Step;
 import com.flowmind.engine.Workflow;
 import java.util.*;
@@ -18,6 +19,11 @@ final class DebugRun implements Workflow.Listener {
     private final long id=IdWorker.getId(),begin=System.nanoTime();
     private final Set<String> recorded=new HashSet<>();
     private boolean terminal;
+    private final boolean external,streaming;
+    private final String publicNode;
+    private final CompletableFuture<Result> result=new CompletableFuture<>();
+
+    Result awaitResult() { return result.join(); }
     private Thread worker;
     private Thread watchdog;
     private long nodeStart;
@@ -26,8 +32,25 @@ final class DebugRun implements Workflow.Listener {
     private boolean hasUsage,unknownUsage;
 
     DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version) {
+        this(db,steps,app,owner,name,version,null,true);
+    }
+
+    DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,boolean streaming) {
         this.db=db;
+        this.external=key!=null;
+        this.streaming=streaming;
+        String output=steps.stream().filter(s->s.type().equals("end"))
+                .map(s->s.config().path("output").asText()).findFirst().orElse("");
+        publicNode=steps.stream().filter(s->s.type().equals("llm") && output.equals("{{"+s.id()+".text}}"))
+                .map(Step::id).findFirst().orElse(null);
         this.steps=steps;
+        if(external) {
+            db.update("""
+                    insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,release_version,api_key_id,status,started_at)
+                    values(?,?,?,?,?,'API',?,?,'RUNNING',clock_timestamp())
+                    """,id,trace,app,owner,name,version,key);
+            return;
+        }
         db.update("""
                 insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,canvas_version,operator_id,status,started_at)
                 values(?,?,?,?,?,'DEBUG',?,?,'RUNNING',clock_timestamp())
@@ -70,12 +93,13 @@ final class DebugRun implements Workflow.Listener {
         return stream;
     }
 
-    void cancel() { finish("CANCELLED","CANCELLED","连接已关闭",null); }
+    void cancel() { if(!external) finish("CANCELLED","CANCELLED","连接已关闭",null); }
 
     private synchronized void send(String event,Object data) {
         if (terminal) throw new CancellationException();
+        if(!streaming || external && event.startsWith("node")) return;
         try { stream.send(SseEmitter.event().name(event).data(data)); }
-        catch (IOException | IllegalStateException e) { cancel(); throw new CancellationException(); }
+        catch (IOException | IllegalStateException e) { if(!external) { cancel(); throw new CancellationException(); } }
     }
 
     public synchronized void started(Step s) {
@@ -85,7 +109,9 @@ final class DebugRun implements Workflow.Listener {
     }
 
     public synchronized void delta(Step s,String text) {
-        if (s.id().equals(running)) send("textChunk",Map.of("nodeId",s.id(),"text",text));
+        if (!s.id().equals(running)) return;
+        if (!external) send("textChunk",Map.of("nodeId",s.id(),"text",text));
+        else if(s.id().equals(publicNode)) send("textChunk",Map.of("text",text));
     }
 
     private void record(Step s,String status,long ms,String code) {
@@ -120,6 +146,7 @@ final class DebugRun implements Workflow.Listener {
             } else unknownUsage=true;
         }
         running=null;
+        if(external) return;
         var data=new LinkedHashMap<String,Object>();
         data.put("nodeId",s.id());
         data.put("status",status);
@@ -128,6 +155,11 @@ final class DebugRun implements Workflow.Listener {
             var safe=values.deepCopy();
             if (s.type().equals("start") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
                 redact(safe);
+            // Retain only structural metadata. Arbitrary prompt and HTTP text can contain credentials.
+            var metadata=safe.objectNode();
+            safe.fieldNames().forEachRemaining(k->metadata.put(k,"******"));
+            if(metadata.toString().length()<=4096)
+                db.update("update workflow_node_run set outputs=?::jsonb where run_id=? and node_id=?",metadata.toString(),id,s.id());
             data.put("outputs",safe);
         }
         if (code!=null) data.put("code",code);
@@ -148,13 +180,23 @@ final class DebugRun implements Workflow.Listener {
             db.update("""
                     update workflow_run set status=?,finished_at=clock_timestamp(),duration_ms=?,error_code=?,error_message=?,total_tokens=?
                     where id=? and status='RUNNING'
-                    """,status,ms,code,message,hasUsage && !unknownUsage && answer!=null?tokens:null,id);
+                    """,status,ms,code,code==null?null:"执行未完成，请查看节点错误码",hasUsage && !unknownUsage && answer!=null?tokens:null,id);
+            if(external) {
+                code="SERVICE_UNAVAILABLE";
+                message="服务暂时不可用";
+                result.complete(answer==null?new Result(50301,message,null,trace):
+                        new Result(0,"success",Map.of("answer",answer),trace));
+            }
+            if(!streaming) return;
             if (answer!=null) stream.send(SseEmitter.event().name("workflowFinished")
                     .data(Map.of("traceId",trace,"durationMs",ms,"result",Map.of("answer",answer))));
             else if (!status.equals("CANCELLED")) stream.send(SseEmitter.event().name("workflowFailed")
                     .data(Map.of("traceId",trace,"code",code,"message",message)));
         } catch (IOException | IllegalStateException ignored) {
             // The client may have already closed the response.
-        } finally { stream.complete(); }
+        } finally {
+            if(external && !result.isDone()) result.complete(new Result(50301,"服务暂时不可用",null,trace));
+            if(streaming) stream.complete();
+        }
     }
 }

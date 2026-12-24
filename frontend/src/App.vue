@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ReleasePanel from './ReleasePanel.vue'
 import Editor from './workflow/Editor.vue'
 import NoticePanel from './NoticePanel.vue'
 import KnowledgePanel from './KnowledgePanel.vue'
@@ -145,6 +146,7 @@ async function logout() {
         <RouterLink :to="'/apps/'+app.id">编辑草稿</RouterLink>
         <button @click="edit(app)">编辑</button>
         <button :disabled="busy" @click="remove(app.id)">删除</button>
+        <ReleasePanel :app-id="app.id" :api="api" />
       </article>
     </section>
     <Editor v-else-if="route.params.id && session" :key="route.path" :app-id="String(route.params.id)" :api="api" :token="session.token" @logout="clearSession" />
