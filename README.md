@@ -1,5 +1,7 @@
 # FlowMind
 
+本地综合验收见 [M8 验收教程](docs/development/M8-验收教程.md)。使用单实例后端，重启时保留原数据卷、文档目录和加密主密钥。请勿在开发库执行停用在用模型、吊销在用密钥等破坏性测试。
+
 ## M7 发布与外部调用（v0.8.0）
 
 在[我的应用](http://127.0.0.1:5173/#/apps)选择「发布与日志」，发布已保存的草稿。首次发布时请立即将一次性密钥保存到业务服务端。应用只存摘要和前缀，密钥丢失或泄露时请增发并吊销旧密钥。回滚只切换生效版本，保留草稿和密钥，已启动的调用继续使用原快照。
@@ -67,7 +69,7 @@ mvn -B -ntp -f backend/pom.xml -pl flowmind-ai -am -Dtest=ProviderIT "-Dsurefire
 
 本地环境前置 URL 为 `http://127.0.0.1:8080`，路径已含 /api/v1。先调用 POST /api/v1/auth/login，将返回的 data.token 保存为本地私密变量 token，在 Bearer 认证中填写 `{{token}}`，避免重复添加 Bearer。健康检查与登录无需认证。请勿把凭证保存到共享示例。
 
-启动时 Flyway 执行 V1～V5，应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
+首次启动时 Flyway 执行 V1～V6，已有库只应用待执行的迁移。应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
 
 ## 本地启动
 
