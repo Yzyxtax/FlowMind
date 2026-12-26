@@ -6,6 +6,7 @@ import com.flowmind.common.Result.Failure;
 import com.flowmind.knowledge.*;
 import com.flowmind.system.Accounts;
 import com.flowmind.system.ApiModels.EmptyResult;
+import com.flowmind.system.ApiModels.ErrorResult;
 import io.swagger.v3.oas.annotations.*;
 import io.swagger.v3.oas.annotations.media.*;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -182,7 +183,8 @@ public class KnowledgeController {
     }
 
     @PostMapping(value="/{kbId}/documents",consumes="multipart/form-data")
-    @ApiResponse(responseCode="413",description="41301 文件超过 50 MB，请拆分")
+    @ApiResponse(responseCode="413",description="41301 上传超限，请将单个文件拆分至 50 MB 以内",
+            content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
     @Operation(operationId="uploadDocument",summary="上传非空 PDF、DOCX、TXT 或 MD，最大 50 MB，后台解析",description="登录后仅可操作本人资源。上传非空 PDF、DOCX、TXT 或 MD，最大 50 MB，后台解析。")
     @ApiResponse(responseCode="200",description="成功",content=@Content(schema=@Schema(implementation=UploadedDocResult.class)))
     @Transactional
