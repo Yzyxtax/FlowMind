@@ -34,6 +34,9 @@ class StartupTest {
         var ids = new HashSet<String>();
         var paths = spec.get("paths");
         assertTrue(paths.get("/api/v1/knowledge/{kbId}/documents").at("/post/requestBody/content").has("multipart/form-data"));
+        var limit = paths.get("/api/v1/knowledge/{kbId}/documents").at("/post/responses/413");
+        assertTrue(limit.path("description").asText().contains("41301"));
+        assertEquals("#/components/schemas/ErrorResult", limit.at("/content/application~1json/schema/$ref").asText());
         assertTrue(spec.at("/components/schemas/HitsResult/properties/data/items").toString().contains("Hit"));
         assertTrue(spec.at("/components/schemas/Source/properties/docId/type").asText().equals("string"));
         var migration=paths.get("/api/v1/knowledge/{kbId}/migrations").get("post");
