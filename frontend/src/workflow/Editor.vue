@@ -1,15 +1,20 @@
 <script setup lang="ts">
+import { usePendingChanges } from '../leave'
 defineOptions({name:'WorkflowEditor'})
 import {computed,onMounted,onUnmounted,ref,watch,toRaw} from 'vue'
+import {ElMessage} from 'element-plus'
+import {useWire} from './wire'
+import {groups,icons,checkDraft,matchesType,type Variable,outputs} from './canvas'
 import {Graph} from '@antv/x6'
 import {register} from '@antv/x6-vue-shape'
+import RunResults from './RunResults.vue'
 import Card from './Card.vue'
 import {CanvasAdapter,candidates,labels,shape,upstream,validParams,type Canvas,type Item} from './canvas'
 import {consume,type Frame} from './stream'
 import {useEditor} from './store'
 
 type Model={id:string,name:string,type:string,isDefault:boolean,status?:string,disableAt?:string}
-const props=defineProps<{appId:string,token:string,api:<T>(path:string,method?:string,body?:unknown)=>Promise<T>}>()
+const props=defineProps<{appId:string,appName?:string,token:string,api:<T>(path:string,method?:string,body?:unknown)=>Promise<T>}>()
 const emit=defineEmits<{logout:[]}>()
 const store=useEditor()
 store.$reset()
@@ -21,11 +26,15 @@ const locked=computed(()=>busy.value||store.running)
 let graph:Graph,adapter:CanvasAdapter,controller:AbortController|undefined
 const draft=computed(()=>revision.value&&ready.value?adapter.read():undefined)
 const variables=computed(()=>draft.value?.nodes.find(n=>n.type==='start')?.config.variables??[])
-const options=computed(()=>draft.value?upstream(draft.value,store.selected):[])
 const httpFields=['headers','query','body'] as const
 const operands=['left','right'] as const
 const edits=ref<Record<string,{text:string,error:boolean}>>({})
+let savedCanvas = ''
+usePendingChanges(()=>ready.value && (Object.values(edits.value).some(edit=>edit.error) ||
+  JSON.stringify(adapter.read())!==savedCanvas || Object.values(values.value).some(Boolean)))
+
 function jsonEdit(n:Item,key:typeof httpFields[number],text:string){
+  dirty.value=true
   edits.value[n.id+'/'+key]={text,error:false}
   try{
     if(!text.trim()){delete n.config[key];return}
@@ -57,18 +66,27 @@ const binding=computed(()=>bindings.value.find(m=>m.id===item.value?.config.mode
 const unavailable=computed(()=>item.value?.config.modelId&&!models.value.some(m=>m.id===item.value?.config.modelId))
 watch(item,n=>{
   if(n&&graph.getCellById(n.id)?.isNode()){
-    graph.getCellById(n.id).setData(structuredClone(toRaw(n)),{overwrite:true})
+    const cell=graph.getCellById(n.id)
+    if(JSON.stringify(cell.getData())===JSON.stringify(n))return
+    cell.setData(structuredClone(toRaw(n)),{overwrite:true})
+    dirty.value=true
     revision.value++
   }
 },{deep:true,flush:'sync'})
 const bases=ref<{kbId:string,name:string,status:string,disableAt?:string}[]>([])
 watch(()=>item.value?.type,async type=>{
-  if(type!=='knowledgeRetrieval')return
+  if(type!=='knowledgeRetrieval'||bases.value.length)return
   try{bases.value=await props.api('knowledge')}catch(e){message.value=String(e)}
 })
 function select(id=''){
+  const before=graph.getCellById(store.selected)
+  if(before?.isNode())before.prop('chosen',false)
+  if(before?.isEdge())before.attr('line',{stroke:'#95a3bc',strokeWidth:2})
   store.selected=id
+  if(id&&compact())showLibrary.value=false
   const cell=graph.getCellById(id)
+  if(cell?.isNode())cell.prop('chosen',true)
+  if(cell?.isEdge())cell.attr('line',{stroke:'#5148d9',strokeWidth:4})
   item.value=cell?.isNode()?structuredClone(cell.getData<Item>()):undefined
 }
 function add(type:Item['type'],event?:DragEvent){
@@ -77,30 +95,105 @@ function add(type:Item['type'],event?:DragEvent){
   if((type==='start'||type==='end')&&nodes.some(n=>n.getData<Item>().type===type)){message.value='开始和结束节点只能各有一个';return}
   let id:string=type
   for(let i=2;graph.getCellById(id);i++)id=type+i
-  const point=event?graph.clientToLocal(event.clientX,event.clientY):{x:36+nodes.length%3*230,y:90+Math.floor(nodes.length/3)*120}
+  const rect=surface.value!.getBoundingClientRect()
+  const p=graph.clientToLocal?.(event?.clientX??rect.left+rect.width/2,event?.clientY??rect.top+rect.height/2)
+  const point={x:(p?.x??128)-92,y:(p?.y??135)-47}
+  if(!event)while(nodes.some(n=>Math.abs(n.position().x-point.x)<200&&Math.abs(n.position().y-point.y)<105))point.y+=124
   const config:Item['config']=type==='start'?{variables:[{name:'query',type:'string',required:true}]}:
     type==='ifElse'?{left:'',operator:'ne',right:''}:type==='variableAggregator'?{candidates:[]}:
     type==='httpRequest'?{method:'GET',url:''}:
     type==='knowledgeRetrieval'?{query:'',topK:5}:type==='end'?{output:''}:{modelId:models.value.find(m=>m.isDefault)?.id,prompt:'',maxTokens:512}
   graph.addNode(shape({id,type,name:labels[type],position:{x:point.x,y:point.y},config}))
-  select(id)
+  if(!event)locate(id)
+  else select(id)
 }
 function drop(e:DragEvent){
   const type=e.dataTransfer?.getData('application/flowmind')
   if(type&&Object.hasOwn(labels,type))add(type as Item['type'],e)
 }
 function remove(){
+  clearDefaults(store.selected)
   for(const key of httpFields)delete edits.value[store.selected+'/'+key]
   if(store.selected)graph.removeCell(store.selected)
   select()
 }
-function insert(v:string){
-  if(!item.value)return
-  const key=item.value.type==='end'?'output':item.value.type==='knowledgeRetrieval'?'query':'prompt'
-  item.value.config[key]=String(item.value.config[key]??'')+v
+const showLibrary=ref(window.innerWidth>1280)
+const compact=()=>window.innerWidth<=1000
+const search=ref(''),scale=ref(100),dirty=ref(false),large=ref(false)
+const panel=ref<''|'inputs'|'problems'|'results'>('')
+const issues=computed(()=>{
+  const problems=draft.value?checkDraft(draft.value):[]
+  for(const [key,edit] of Object.entries(edits.value))if(edit.error)problems.push({id:key.split('/')[0],message:'请检查 JSON 格式与数据类型'})
+  return problems
+})
+const visibleGroups=computed(()=>groups.map(g=>({...g,types:g.types.filter(t=>labels[t].toLowerCase().includes(search.value.trim().toLowerCase()))})).filter(g=>g.types.length))
+const wire=useWire(surface,()=>graph,()=>adapter.read(),locked,s=>message.value=s,id=>{
+  refreshEdges(id)
+  select(id)
+})
+const wirePath=wire.path
+function locate(id:string){
+  select(id)
+  if(id&&graph.getCellById(id))graph.centerCell?.(graph.getCellById(id))
+  else showLibrary.value=true
+}
+function toggleLibrary(){
+  showLibrary.value=!showLibrary.value
+  if(showLibrary.value&&compact())select()
+}
+const picker=ref<HTMLDialogElement>(),filter=ref(''),scopeEdge=ref('')
+let target:HTMLInputElement|HTMLTextAreaElement|undefined
+const choices=computed(()=>{
+  const c=draft.value
+  if(!c)return []
+  return upstream(c,store.selected,scopeEdge.value||undefined).map(value=>{
+    const [id,key]=value.slice(2,-2).split('.')
+    const n=c.nodes.find(n=>n.id===id)!
+    const kinds:Record<string,string>={text:'string',chunks:'array',count:'number',conditionResult:'boolean',status:'number'}
+    return {value,name:n.name,kind:n.type==='start'?n.config.variables?.find(v=>v.name===key)?.type:kinds[key]??'动态类型'}
+  }).filter(o=>(o.name+o.value).toLowerCase().includes(filter.value.trim().toLowerCase()))
+})
+function pick(e:Event,edgeId=''){
+  const button=e.currentTarget as HTMLButtonElement
+  target=button.previousElementSibling?.querySelector('textarea,input') as typeof target
+  if(!target)return
+  scopeEdge.value=edgeId
+  filter.value=''
+  picker.value?.showModal()
+}
+function insert(value:string){
+  picker.value?.close()
+  if(!target)return
+  target.focus()
+  if(scopeEdge.value||target instanceof HTMLInputElement)target.value=value
+  else target.setRangeText(value,target.selectionStart??0,target.selectionEnd??0,'end')
+  target.dispatchEvent(new Event('input',{bubbles:true}))
+}
+const runError=ref(''),runState=ref(''),inputError=ref(''),live=ref('')
+let epoch=0,flush:ReturnType<typeof setTimeout>|undefined
+function openInputs(){
+  inputError.value=''
+  panel.value='inputs'
+}
+function typedDefault(v:Variable,text:string,key:string){
+  dirty.value=true
+  edits.value[key]={text,error:false}
+  if(!text.trim()){delete v.defaultValue;return}
+  try{
+    const value=JSON.parse(text)
+    if(!matchesType(value,v.type))throw Error()
+    v.defaultValue=value
+  }catch{edits.value[key].error=true}
+}
+function clearDefaults(id:string){
+  for(const key of Object.keys(edits.value))if(key.startsWith(id+'/default/'))delete edits.value[key]
 }
 function resetRun(){
+  clearTimeout(flush)
+  flush=undefined
+  store.order=[]
   store.results={}
+  live.value=runState.value=runError.value=''
   store.answer=store.trace=''
   graph.getNodes().forEach(n=>n.prop('runState',''))
 }
@@ -120,16 +213,22 @@ function load(){
     ready.value=false
     try{adapter.load(data.canvas)}finally{ready.value=true}
     edits.value={}
+    bases.value=[]
+    values.value={}
     bindings.value=data.bindings??[]
     models.value=choices.filter(m=>m.type==='CHAT')
     store.version=data.canvasVersion
     ready.value=true
     refreshEdges()
+    scale.value=Math.round(graph.zoom()*100)
+    savedCanvas=JSON.stringify(adapter.read())
+    dirty.value=false
+    panel.value=''
     resetRun()
   })
 }
 async function save(){
-  if(Object.values(edits.value).some(e=>e.error))throw Error('请修正 HTTP 配置中的 JSON')
+  if(Object.values(edits.value).some(e=>e.error))throw Error('请修正变量默认值或 HTTP 配置中的 JSON')
   const canvas=adapter.read()
   if(canvas.nodes.some(n=>n.type==='llm'&&!validParams(n.config)))throw Error('请检查模型参数')
   if(canvas.nodes.some(n=>n.type==='knowledgeRetrieval'&&(!n.config.kbId||!String(n.config.query??'').trim()||
@@ -137,48 +236,59 @@ async function save(){
   const data=await props.api<{canvasVersion:number}>(path+'/canvas','PUT',{canvasVersion:store.version,canvas})
   if(!surface.value)return
   store.version=data.canvasVersion
+  savedCanvas=JSON.stringify(canvas)
+  dirty.value=false
   message.value='已保存 v'+store.version
+  ElMessage.success(message.value)
 }
 function frame(name:string,d:Frame){
   if(name==='workflowStarted')store.trace=d.traceId
   if(!d.nodeId)return
   const node=graph.getCellById(d.nodeId)
-  if(name==='nodeStarted'){
+  if(!node?.isNode())return
+  if(!Object.hasOwn(store.results,d.nodeId)){
     const n=node.getData<Item>()
-    const resolve=(s='')=>s.replace(/\{\{(\w+)\.(\w+(?:\.\w+|\[\d+\])*)\}\}/g,(_,id,path:string)=>{
-      let value=store.results[id]?.output
-      for(const key of path.replace(/\[(\d+)\]/g,'.$1').split('.')){
-        if(!value||typeof value!=='object'||!Object.hasOwn(value,key))return '—'
-        value=(value as Record<string,unknown>)[key]
-      }
-      if(path==='chunks'&&Array.isArray(value)&&n.type==='llm')
-        return value.map(hit=>'来源：'+hit.metadata.filename+'\n'+hit.content+'\n').join('')
-      return typeof value==='object'?JSON.stringify(value):String(value)
-    })
-    const input=n.type==='start'?'—':n.type==='end'?resolve(n.config.output):
-      n.type==='knowledgeRetrieval'?{query:resolve(String(n.config.query)),topK:n.config.topK??5}:
-      n.type==='httpRequest'?{method:n.config.method,url:n.config.url,queryKeys:Object.keys(n.config.query??{})}:
-      n.type==='ifElse'?{left:resolve(String(n.config.left)),operator:n.config.operator,right:resolve(String(n.config.right))}:
-      n.type==='variableAggregator'?n.config.candidates:
-      {systemPrompt:resolve(n.config.systemPrompt),prompt:resolve(n.config.prompt)}
-    store.results[d.nodeId]={input,status:d.status,text:''}
+    const sources=(draft.value?.edges??[]).filter(e=>e.target===n.id).map(e=>e.source)
+    store.order.push(d.nodeId)
+    store.results[d.nodeId]={name:n.name,input:d.status==='SKIPPED'?'未执行':
+      n.type==='start'?d.outputs??'未提供':sources.map(id=>({id,output:store.results[id]?.output??'未提供'})),
+      status:d.status,text:''}
   }
-  const row=store.results[d.nodeId]??={input:'—',status:d.status,text:''}
-  if(name==='textChunk')row.text+=d.text
-  if(name==='nodeFinished')Object.assign(row,{status:d.status,output:d.outputs??d.code,ms:d.durationMs})
-  if(d.outputs&&node.getData<Item>().type==='start')row.input=d.outputs
+  const row=store.results[d.nodeId]
+  if(name==='textChunk'){
+    row.text+=d.text
+    if(!flush)flush=setTimeout(()=>{
+      live.value=row.text
+      flush=undefined
+    },50)
+    return
+  }
+  if(name==='nodeFinished'){
+    Object.assign(row,{status:d.status,output:d.outputs??d.code,raw:d,ms:d.durationMs})
+    if(node.getData<Item>().type==='start'&&d.outputs)row.input=d.outputs
+  }
   node.prop('runState',row.status)
 }
 async function debug(){
-  const inputs:Record<string,unknown>={}
+  if(issues.value.length){panel.value='problems';return}
+  const inputs:Record<string,unknown>=Object.create(null)
+  inputError.value=''
   for(const v of variables.value){
     const value=values.value[v.name]
-    if(!value&&v.required&&v.defaultValue===undefined)throw Error('请填写 '+v.name)
-    if(value)inputs[v.name]=v.type==='string'?value:JSON.parse(value)
+    if(!value&&v.required&&v.defaultValue===undefined){inputError.value='请填写 '+v.name;return}
+    if(value){
+      try{
+        inputs[v.name]=v.type==='string'?value:JSON.parse(value)
+        if(!matchesType(inputs[v.name],v.type))throw Error()
+      }catch{inputError.value=v.name+' 应为 '+v.type+' 类型';return}
+    }
   }
   await save()
   if(!surface.value)return
   resetRun()
+  panel.value='results'
+  const current=++epoch
+  runState.value='运行中'
   store.running=true
   controller=new AbortController()
   const {signal}=controller
@@ -186,83 +296,169 @@ async function debug(){
     const res=await fetch('/api/v1/'+path+'/debug/run',{method:'POST',signal,
       headers:{Authorization:'Bearer '+props.token,'Content-Type':'application/json',Accept:'text/event-stream, application/json'},
       body:JSON.stringify({inputs,canvasVersion:store.version})})
+    if(current!==epoch)return
     if(res.status===401)emit('logout')
     if(!res.ok||!res.body)throw Error((await res.json()).message||'运行失败')
-    const answer=await consume(res.body,signal,frame)
-    if(surface.value)store.answer=answer
+    const answer=await consume(res.body,signal,(name,data)=>{
+      if(current===epoch&&!signal.aborted)frame(name,data)
+    })
+    if(current===epoch){
+      store.answer=answer
+      runState.value='运行成功'
+    }
   }catch(e){
-    if(surface.value){
-      if(store.trace)for(const node of graph.getNodes()){
-        const row=store.results[node.id]??={input:'—',status:'CANCELLED',text:''}
-        if(row.status==='RUNNING')row.status=signal.aborted?'CANCELLED':'FAILED'
-        node.prop('runState',row.status)
+    if(current!==epoch)return
+    if(store.order.length)live.value=store.results[store.order.at(-1)!].text||live.value
+    runState.value=signal.aborted?'已中断':String(e).includes('断开')||e instanceof TypeError?'连接中断':'运行失败'
+    for(const id of store.order){
+      const row=store.results[id]
+      if(row.status==='RUNNING'){
+        row.status=signal.aborted?'CANCELLED':'FAILED'
+        graph.getCellById(id).prop('runState',row.status)
       }
     }
-    throw signal.aborted?Error('已中断'):e
-  }finally{if(surface.value)store.running=false}
+    runError.value=signal.aborted?'':String(e).replace(/^Error: /,'')
+  }finally{
+    clearTimeout(flush)
+    flush=undefined
+    if(current===epoch)store.running=false
+  }
+}
+function escapeWire(e:KeyboardEvent){if(e.key==='Escape')wire.cancel()}
+function changed(){
+  if(!ready.value)return
+  dirty.value=true
+  revision.value++
 }
 onMounted(()=>{
-  register({shape:'workflow-card',width:184,height:74,component:Card})
+  window.addEventListener('keydown',escapeWire)
+  register({shape:'workflow-card',width:184,height:94,component:Card})
   graph=new Graph({container:surface.value!,autoResize:true,grid:{visible:true,size:16},panning:true,
     mousewheel:{enabled:true,minScale:.3,maxScale:2},interacting:()=>!locked.value,
-    connecting:{allowBlank:false,allowLoop:false,allowEdge:false,allowNode:false,allowMulti:true,
-      validateMagnet:({magnet})=>!locked.value&&['output','true','false'].includes(magnet.getAttribute('port')??''),
-      validateConnection:({sourceCell,targetCell,sourcePort,targetPort,edge})=>
-        !!sourceCell&&!!targetCell&&['output','true','false'].includes(sourcePort??'')&&targetPort==='input'&&
-        !graph.getEdges().some(e=>e!==edge&&(
-          e.getSourceCellId()===sourceCell.id&&e.getSourcePortId()===sourcePort||
-          e.getTargetCellId()===targetCell.id&&targetCell.getData<Item>().type!=='variableAggregator'))}})
+    connecting:{allowBlank:false,allowLoop:false,allowEdge:false,validateMagnet:()=>false}})
   adapter=new CanvasAdapter(graph)
   graph.on('cell:click',({cell})=>select(cell.id))
   graph.on('blank:click',()=>select())
-  graph.on('cell:added',()=>revision.value++)
-  graph.on('cell:removed',()=>refreshEdges())
-  graph.on('edge:connected',({edge})=>refreshEdges(edge.id))
+  graph.on('cell:added',({cell})=>{
+    if(cell.isEdge())cell.attr('line',{stroke:'#95a3bc',strokeWidth:2})
+    changed()
+  })
+  graph.on('node:moved',changed)
+  graph.on('scale',({sx})=>{scale.value=Math.round(sx*100);if(ready.value)dirty.value=true})
+  graph.on('translate',()=>{if(ready.value)dirty.value=true})
+  graph.on('cell:removed',()=>{changed();refreshEdges()})
   load()
 })
-onUnmounted(()=>{controller?.abort();graph.dispose()})
+onUnmounted(()=>{
+  window.removeEventListener('keydown',escapeWire)
+  clearTimeout(flush)
+  epoch++
+  controller?.abort()
+  graph.dispose()
+})
 </script>
 <template>
-  <section class="studio">
-    <div class="bar">
-      <strong>工作流 · v{{ store.version }}</strong>
+  <div class="studio">
+    <header class="bar">
+      <b class="app" :title="appName">F</b><strong>{{ appName||'工作流 '+appId }}</strong>
+      <small>草稿 v{{ store.version }} · {{ dirty?'未保存':'已保存' }}</small>
+      <span class="grow"></span>
       <button :disabled="locked" @click="load">重新加载</button>
+      <button @click="toggleLibrary">＋ 节点</button>
+      <button :disabled="!ready" @click="panel='problems'">检查草稿</button>
       <button :disabled="locked||!ready" @click="perform(save)">保存草稿</button>
-      <button v-if="store.running" @click="controller?.abort()">中断</button>
-      <button v-else class="primary" :disabled="locked||!ready" @click="perform(debug)">保存并试运行</button>
+      <button v-if="store.running" class="danger" @click="controller?.abort()">中断运行</button>
+      <button v-else class="primary" :disabled="locked||!ready" @click="openInputs">▷ 试运行</button>
+    </header>
+    <div v-if="message" role="status" class="notice" :class="{ok:message.startsWith('已保存')}">
+      {{ message }} <button class="plain" aria-label="关闭提示" @click="message=''">×</button>
     </div>
-    <p role="status">{{ message || '点击或拖入节点，从右侧端口连到下一个节点左侧。拖动空白处平移，滚轮缩放。' }}</p>
     <div class="layout">
-      <div>
-        <div class="bar">
-          <button v-for="(label,type) in labels" :key="type" draggable="true" :disabled="locked||!ready"
-            @dragstart="$event.dataTransfer?.setData('application/flowmind',type)" @click="add(type)">＋ {{ label }}</button>
-          <button @click="graph.zoomToFit({padding:36,maxScale:1})">适应画布</button>
-          <button :disabled="locked||!store.selected" @click="remove">删除所选</button>
+      <aside v-show="showLibrary" class="library">
+        <div class="title"><strong>节点库</strong><button class="plain" aria-label="收起节点库" @click="showLibrary=false">«</button></div>
+        <input v-model="search" placeholder="搜索节点" aria-label="搜索节点">
+        <div v-for="group in visibleGroups" :key="group.title">
+          <small>{{ group.title }}</small>
+          <button v-for="type in group.types" :key="type" class="lib" draggable="true"
+            :disabled="locked||!ready||((type==='start'||type==='end')&&draft?.nodes.some(n=>n.type===type))"
+            @dragstart="$event.dataTransfer?.setData('application/flowmind',type)" @click="add(type)">
+            <i :class="type">{{ icons[type] }}</i><span>{{ labels[type] }}</span><span class="plus">＋</span>
+          </button>
         </div>
-        <div class="stage" @dragover.prevent @drop.prevent="drop"><div ref="surface"></div></div>
+        <small>{{ visibleGroups.length?'点击添加，或拖入画布':'无匹配节点' }}</small>
+      </aside>
+      <div class="middle">
+        <div class="stage" @dragover.prevent @drop.prevent="drop"
+          @pointerdown.capture="wire.begin($event,store.selected)" @pointermove="wire.move"
+          @pointerup="wire.finish" @pointercancel="wire.cancel" @lostpointercapture="wire.cancel">
+          <div ref="surface" class="surface"></div>
+          <svg v-if="wirePath" class="wire"><path :d="wirePath" stroke="#5148d9" stroke-width="3" stroke-dasharray="6 4" fill="none"/></svg>
+          <small class="hint">拖动空白平移，滚轮缩放<br>从右侧圆点拖至目标节点正文</small>
+          <div class="tools">
+            <button class="plain" aria-label="缩小" @click="graph.zoomTo(Math.max(.3,graph.zoom()-.1))">−</button>
+            <button class="plain" @click="graph.zoomTo(1)">{{ scale }}%</button>
+            <button class="plain" aria-label="放大" @click="graph.zoomTo(Math.min(2,graph.zoom()+.1))">＋</button>
+            <button class="plain" @click="graph.zoomToFit({padding:48,maxScale:1})">适配画布</button>
+            <select aria-label="定位节点" value="" @change="locate(($event.target as HTMLSelectElement).value);($event.target as HTMLSelectElement).value=''">
+              <option value="" disabled>定位节点</option>
+              <option v-for="n in draft?.nodes" :key="n.id" :value="n.id">{{ n.name }} · {{ n.id }}</option>
+            </select>
+          </div>
+        </div>
+        <footer class="bar">
+          <button class="plain" :class="{active:panel==='results'}" @click="panel='results'">运行结果</button>
+          <button class="plain" :class="{active:panel==='problems'}" @click="panel='problems'">校验问题</button>
+          <small class="grow" aria-live="polite">{{ runState }}</small>
+          <template v-if="panel">
+            <button class="plain" @click="large=!large">{{ large?'还原':'放大' }}</button>
+            <button class="plain" @click="panel=''">收起 ↓</button>
+          </template>
+        </footer>
+        <div v-if="panel" class="tray" :class="{large}">
+          <template v-if="panel==='problems'">
+            <strong>草稿检查 · {{ issues.length }} 个问题</strong>
+            <small v-if="!issues.length">本地检查通过，试运行时将由服务端完整校验。</small>
+            <button v-for="(issue,index) in issues" :key="index" class="problem" @click="locate(issue.id)">
+              {{ issue.id||'节点库' }} · {{ issue.message }}
+            </button>
+          </template>
+          <template v-else-if="panel==='inputs'">
+            <strong>试运行输入</strong>
+            <label v-for="v in variables" :key="v.name">{{ v.name }} {{ v.required?'*':'' }} · {{ v.type }}
+              <input v-model="values[v.name]" :disabled="locked" :placeholder="v.defaultValue===undefined?'请输入值':'留空使用默认值'">
+            </label>
+            <p v-if="inputError" role="alert">{{ inputError }}</p>
+            <button class="primary" :disabled="locked" @click="perform(debug)">保存并试运行</button>
+          </template>
+          <RunResults v-else :state="runState" :live="live" :error="runError"/>
+        </div>
       </div>
-      <aside>
-        <fieldset v-if="item" :disabled="locked">
-          <legend>节点属性 · {{ item.id }}</legend>
+      <aside v-if="store.selected" class="properties">
+        <div class="title"><strong>{{ item?'节点属性':'连线属性' }}</strong><button class="plain" aria-label="关闭属性" @click="select()">×</button></div>
+        <fieldset v-if="item" :key="item.id" :disabled="locked">
+          <legend>{{ labels[item.type] }} · {{ item.id }}</legend>
           <label>名称<input v-model="item.name"></label>
           <template v-if="item.type==='start'">
             <div v-for="(v,i) in item.config.variables" :key="i">
               <label>变量名<input v-model="v.name"></label>
-              <select v-model="v.type" @change="delete v.defaultValue"><option>string</option><option>number</option><option>boolean</option><option>object</option><option>array</option></select>
+              <select v-model="v.type" @change="delete v.defaultValue;clearDefaults(item.id)"><option>string</option><option>number</option><option>boolean</option><option>object</option><option>array</option></select>
               <template v-if="v.type==='string'">
                 <label><input type="checkbox" :checked="v.defaultValue!==undefined" @change="v.defaultValue=v.defaultValue===undefined?'':undefined">启用默认值</label>
                 <input v-if="v.defaultValue!==undefined" v-model="v.defaultValue" placeholder="空字符串">
               </template>
+              <label v-else>默认值（JSON，留空不设置）
+                <input :value="edits[item.id+'/default/'+i]?.text??JSON.stringify(v.defaultValue)" @input="typedDefault(v,($event.target as HTMLInputElement).value,item.id+'/default/'+i)">
+                <small v-if="edits[item.id+'/default/'+i]?.error" class="danger">请检查 JSON 类型</small>
+              </label>
               <label><input v-model="v.required" type="checkbox">必填</label>
-              <button @click="item.config.variables?.splice(i,1)">移除</button>
+              <button @click="item.config.variables?.splice(i,1);clearDefaults(item.id)">移除</button>
             </div>
             <button @click="(item.config.variables??=[]).push({name:'',type:'string',required:true})">添加变量</button>
           </template>
           <template v-else>
             <template v-if="item.type==='ifElse'">
               <small>右上为真，右下为假。完整引用保留类型，大小比较仅限数字。</small>
-              <datalist id="refs"><option v-for="v in options" :key="v" :value="v"/></datalist>
+
               <template v-for="k in operands" :key="k">
                 <label>{{ k==='left'?'左值':'右值' }}
                   <select :value="typeof item.config[k]" @change="item.config[k]=($event.target as HTMLSelectElement).value==='number'?0:($event.target as HTMLSelectElement).value==='boolean'?false:''">
@@ -270,8 +466,9 @@ onUnmounted(()=>{controller?.abort();graph.dispose()})
                   </select>
                   <select v-if="typeof item.config[k]==='boolean'" v-model="item.config[k]"><option :value="true">true</option><option :value="false">false</option></select>
                   <input v-else-if="typeof item.config[k]==='number'" type="number" v-model.number="item.config[k]">
-                  <input v-else v-model="item.config[k]" list="refs" placeholder="空字符串">
+                  <input v-else v-model="item.config[k]" placeholder="空字符串">
                 </label>
+                <button v-if="typeof item.config[k]==='string'" class="plain link" @click="pick($event)">选择变量</button>
                 <select v-if="k==='left'" v-model="item.config.operator">
                   <option v-for="(label,op) in {eq:'等于',ne:'不等于',gt:'大于',gte:'大于等于',lt:'小于',lte:'小于等于'}" :key="op" :value="op">{{ label }}</option>
                 </select>
@@ -279,12 +476,12 @@ onUnmounted(()=>{controller?.abort();graph.dispose()})
             </template>
             <template v-else-if="item.type==='variableAggregator'&&draft">
               <small>至少接入两条边，按顺序取激活路径的第一个存在值。每条边填写一个完整引用。</small>
-              <label v-for="(c,i) in item.config.candidates" :key="c.edgeId">
+              <div v-for="(c,i) in item.config.candidates" :key="c.edgeId">
                 {{ draft.edges.find(e=>e.id===c.edgeId)?.source }} · {{ draft.edges.find(e=>e.id===c.edgeId)?.sourcePort }}
                 <button v-if="i" @click="move(item,i)">上移</button>
-                <input v-model="c.value" :list="'refs'+i" placeholder="选择或输入变量">
-                <datalist :id="'refs'+i"><option v-for="v in upstream(draft,item.id,c.edgeId)" :key="v" :value="v"/></datalist>
-              </label>
+                <label><input v-model="c.value" placeholder="选择或输入变量"></label>
+                <button class="plain link" @click="pick($event,c.edgeId)">选择变量</button>
+              </div>
             </template>
             <template v-else-if="item.type==='httpRequest'">
               <label>请求方法<select v-model="item.config.method" @change="methodChanged(item)"><option>GET</option><option>POST</option></select></label>
@@ -296,14 +493,15 @@ onUnmounted(()=>{controller?.abort();graph.dispose()})
                   <textarea :value="edits[item.id+'/'+k]?.text??JSON.stringify(item.config[k],null,2)" @input="jsonEdit(item,k,($event.target as HTMLTextAreaElement).value)"/>
                   <small v-if="edits[item.id+'/'+k]?.error">请检查 JSON 格式和类型</small>
                 </label>
+                <button v-if="k==='query'||k==='body'&&item.config.method==='POST'" class="plain link" @click="pick($event)">＋ 插入变量</button>
               </template>
-              <small>可复制的上游变量</small><code v-for="v in options" :key="v">{{ v }} </code>
             </template>
             <template v-else-if="item.type==='knowledgeRetrieval'">
               <label>知识库<select v-model="item.config.kbId">
                 <option v-for="b in bases" :key="b.kbId" :value="b.kbId" :disabled="['LOCKED','MIGRATING'].includes(b.status)">{{ b.name }} {{ b.status==='LOCKED'?'已锁定':b.status==='MIGRATING'?'迁移中':b.status==='DEPRECATING'?'即将停用 '+b.disableAt:'' }}</option>
               </select></label>
               <label>问题模板<textarea :value="String(item.config.query??'')" @input="item.config.query=($event.target as HTMLTextAreaElement).value"/></label>
+              <button class="plain link" @click="pick($event)">＋ 插入变量</button>
               <label>召回数量<input v-model.number="item.config.topK" type="number" min="1" placeholder="5"></label>
               <small>将 chunks 插入下游提示词，可按相似度顺序引用文件名和正文。</small>
             </template>
@@ -314,46 +512,40 @@ onUnmounted(()=>{controller?.abort();graph.dispose()})
               </select></label>
               <p v-if="unavailable">{{ binding?.status==='DEPRECATING'?'计划停用':'已失效' }} {{ binding?.disableAt }}，请在上方更换模型</p>
               <p v-if="!models.length">暂无可选聊天模型，请联系管理员。</p>
-              <label>系统提示词<textarea :value="item.config.systemPrompt" @change="item.config.systemPrompt=($event.target as HTMLTextAreaElement).value||undefined"/></label>
-              <label>提示词<textarea v-model="item.config.prompt"/></label>
-              <label>温度（0–2）<input type="number" step=".1" :value="item.config.temperature" @input="item.config.temperature=($event.target as HTMLInputElement).valueAsNumber"></label>
-              <label>最大 Token 数<input v-model.number="item.config.maxTokens" type="number" min="1"></label>
+              <label>用户提示词<textarea v-model="item.config.prompt"/></label>
+              <button class="plain link" @click="pick($event)">＋ 插入变量</button>
+              <details><summary>系统提示词与模型参数</summary>
+              <label>系统提示词<textarea :value="item.config.systemPrompt" @input="item.config.systemPrompt=($event.target as HTMLTextAreaElement).value||undefined"/></label>
+              <button class="plain link" @click="pick($event)">＋ 插入变量</button>
+              <label>温度（0–2）<input type="number" step=".1" :value="item.config.temperature" @input="item.config.temperature=($event.target as HTMLInputElement).value===''?undefined:($event.target as HTMLInputElement).valueAsNumber"></label>
+              <label>最大 Token 数<input :value="item.config.maxTokens" @input="item.config.maxTokens=($event.target as HTMLInputElement).value===''?undefined:($event.target as HTMLInputElement).valueAsNumber" type="number" min="1"></label>
+              </details>
               <p v-if="!validParams(item.config)">温度须在 0–2，Token 数须为正整数。</p>
             </template>
             <label v-else>输出模板<textarea v-model="item.config.output"/></label>
-            <template v-if="['end','llm','knowledgeRetrieval'].includes(item.type)">
-            <small>插入上游变量</small>
-            <button v-for="v in options" :key="v" @click="insert(v)">{{ v }}</button>
-            </template>
+            <button v-if="item.type==='end'" class="plain link" @click="pick($event)">＋ 插入变量</button>
           </template>
+
+          <small v-if="item.type!=='end'">输出变量</small>
+          <span class="link">{{ (item.type==='start'?item.config.variables?.map(v=>v.name):outputs[item.type])?.join(' · ') }}</span>
         </fieldset>
-        <p v-else>{{ store.selected?'已选中连线，可删除':'选择节点编辑属性' }}</p>
-        <h3>试运行输入</h3>
-        <label v-for="v in variables" :key="v.name">{{ v.name }} {{ v.required?'*':'' }}<input v-model="values[v.name]" :disabled="locked"></label>
-        <h3 v-if="store.answer">最终回答</h3>
-        <pre>{{ store.answer }}</pre>
-        <small>{{ store.trace }}</small>
-        <details v-for="(r,id) in store.results" :key="id" open>
-          <summary>{{ id }} · {{ r.status }} {{ r.ms==null?'':r.ms+' ms' }}</summary>
-          <pre>输入 {{ r.input }}
-输出 {{ r.output ?? r.text }}</pre>
-        </details>
+        <template v-else>
+          <div v-for="edge in draft?.edges.filter(e=>e.id===store.selected)" :key="edge.id">
+            {{ edge.source }} · {{ edge.sourcePort }} → {{ edge.target }} · input
+          </div>
+          <small>从原输出端口拖至新目标即可改接，取消时保留原连线。</small>
+        </template>
+        <button class="danger" :disabled="locked" @click="remove">删除{{ item?'节点':'连线' }}</button>
       </aside>
     </div>
-  </section>
+    <dialog ref="picker" @click.self="picker?.close()">
+      <div class="title"><strong>选择上游变量</strong><button class="plain" aria-label="关闭变量选择" @click="picker?.close()">×</button></div>
+      <input v-model="filter" autofocus placeholder="搜索节点或字段">
+      <button v-for="o in choices" :key="o.value" class="pick" @click="insert(o.value)">
+        {{ o.name }} · {{ o.kind }}<br><span class="link">{{ o.value }}</span>
+      </button>
+      <small v-if="!choices.length">没有匹配的上游变量</small>
+    </dialog>
+  </div>
 </template>
-<style scoped>
-.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:20px}
-.stage{height:65vh;background:#f4f8fa;border:1px solid #dce6ec;margin-top:14px;overflow:hidden;border-radius:12px}
-.stage>div{height:100%;width:100%}
-aside{border-left:1px solid #dae4eb;padding-left:20px;max-height:75vh;overflow:auto;overflow-wrap:anywhere}
-fieldset{border:0;margin:0;padding:0;min-width:0}
-legend,h3{font-weight:650;font-size:16px}
-label,small{display:block;margin:10px 0;color:#476274}
-input:not([type=checkbox]),select,textarea{display:block;width:100%;box-sizing:border-box;margin-top:5px}
-select{padding:10px;border:1px solid #d7e1e6;border-radius:8px}
-textarea{height:82px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-p{font-size:14px;color:#775629}button{padding:8px 12px}
-@media(max-width:900px){.layout{grid-template-columns:1fr}aside{max-height:none}}
-</style>
+<style scoped src="./editor.css"></style>

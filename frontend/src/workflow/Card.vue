@@ -1,26 +1,52 @@
 <script setup lang="ts">
 defineOptions({name:'WorkflowCard'})
-import {inject,onUnmounted,shallowRef} from 'vue'
+import {inject,onUnmounted,shallowRef,computed} from 'vue'
 import type {Node} from '@antv/x6'
-import type {Item} from './canvas'
+import {icons,labels,type Item} from './canvas'
 const node=inject<()=>Node>('getNode')!()
 const item=shallowRef(node.getData<Item>())
 const state=shallowRef(node.prop('runState'))
-function refresh(){item.value=node.getData<Item>();state.value=node.prop('runState')}
-node.on('change:data',refresh)
-node.on('change:runState',refresh)
-onUnmounted(()=>{node.off('change:data',refresh);node.off('change:runState',refresh)})
+const selected=shallowRef(false),preview=shallowRef('')
+function refresh(){
+  item.value=node.getData<Item>()
+  state.value=node.prop('runState')
+  selected.value=!!node.prop('chosen')
+  preview.value=String(node.prop('preview')||'')
+}
+refresh()
+node.on('change:*',refresh)
+onUnmounted(()=>node.off('change:*',refresh))
+const summary=computed(()=>{
+  const {type,config:k}=item.value
+  switch(type){
+    case 'start':return k.variables?.map(v=>v.name).join('、')||'未设置输入'
+    case 'end':return '最终回答'
+    case 'knowledgeRetrieval':return k.kbId?'知识检索 · Top '+(k.topK??5):'请选择知识库'
+    case 'llm':return k.modelId?'大语言模型 · '+(k.maxTokens??'默认')+' Token':'请选择模型'
+    case 'variableAggregator':return (k.candidates?.length??0)+' 条入边'
+    case 'httpRequest':return k.method+' · HTTPS'
+    default:return labels[type]
+  }
+})
 </script>
 <template>
-  <div class="card" :class="item.type">
-    <small>{{ state || item.type.toUpperCase() }} · {{ item.id }}</small>
-    <span v-if="item.type==='ifElse'">真<br>假</span>
-    <b>{{ item.name }}</b>
+  <div class="card" :class="[item.type,preview,{selected}]" :data-flow-id="item.id">
+    <span v-if="state" class="badge" :class="String(state)">{{ state }}</span>
+    <div><i>{{ icons[item.type] }}</i><b>{{ item.name || labels[item.type] }}</b></div>
+    <small>{{ summary }}</small>
+    <span v-if="item.type==='ifElse'" class="branch">真<br>假</span>
   </div>
 </template>
 <style scoped>
-.card{background:white;border:1px solid #cad9df;border-left:5px solid #097e73;border-radius:12px;padding:12px;height:100%;box-sizing:border-box;cursor:move}
-.llm{border-left-color:#6456ce}.end{border-left-color:#cf792e}
-.ifElse{padding-right:30px;border-left-color:#ae5d21}.ifElse span{position:absolute;right:10px;top:12px;line-height:25px;color:#087c77;font-size:12px}
-small,b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}small{color:#526d80;font-size:11px;letter-spacing:.6px;margin-bottom:5px}
+.card{position:relative;background:white;border:1px solid #ced6e5;border-radius:13px;box-shadow:0 3px 9px #19243a0c;padding:12px;height:100%;box-sizing:border-box;cursor:move;user-select:none}
+.card div{display:flex;align-items:center;gap:9px}
+i{display:grid;place-items:center;width:31px;height:31px;flex:none;border-radius:9px;background:#5148d9;color:white;font:600 16px Segoe UI}
+.start i{background:#16977f}.knowledgeRetrieval i{background:#3676dc}.ifElse i{background:#bc731a}.httpRequest i{background:#167caa}.variableAggregator i{background:#9560cd}.end i{background:#344966}
+b,small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ifElse{padding-right:30px}.branch{position:absolute;right:10px;top:14px;line-height:31px;font-size:11px;color:#647187}
+.selected{outline:2px solid #5148d9;box-shadow:0 0 0 6px #5148d916}
+.good{outline:3px solid #009b7e}.bad{outline:3px solid #da4851}
+.badge{position:absolute;top:3px;right:6px;background:#eeedff;color:#5148d9;font-size:10px;border-radius:5px;padding:0 4px}
+.SUCCEEDED{background:#ddf7ed;color:#12644b}.FAILED,.CANCELLED{background:#fff0ef;color:#a22c34}.SKIPPED{color:#647187;background:#f0f3f9}
+.card:has(.badge) div{margin-top:7px}
 </style>

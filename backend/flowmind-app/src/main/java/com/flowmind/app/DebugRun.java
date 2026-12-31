@@ -36,14 +36,25 @@ final class DebugRun implements Workflow.Listener {
     }
 
     DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,boolean streaming) {
+        this(db,steps,app,owner,name,version,key,streaming,false);
+    }
+
+    DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,boolean streaming,boolean console) {
         this.db=db;
-        this.external=key!=null;
+        this.external=key!=null||console;
         this.streaming=streaming;
         String output=steps.stream().filter(s->s.type().equals("end"))
                 .map(s->s.config().path("output").asText()).findFirst().orElse("");
         publicNode=steps.stream().filter(s->s.type().equals("llm") && output.equals("{{"+s.id()+".text}}"))
                 .map(Step::id).findFirst().orElse(null);
         this.steps=steps;
+        if(console) {
+            db.update("""
+                    insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,release_version,operator_id,status,started_at)
+                    values(?,?,?,?,?,'CONSOLE',?,?,'RUNNING',clock_timestamp())
+                    """,id,trace,app,owner,name,version,owner);
+            return;
+        }
         if(external) {
             db.update("""
                     insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,release_version,api_key_id,status,started_at)
