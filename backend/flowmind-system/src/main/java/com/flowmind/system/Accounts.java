@@ -148,6 +148,22 @@ public class Accounts {
         return Result.ok(Map.of("id", id));
     }
 
+    @PostMapping("/users/{id}/enable")
+    @Operation(tags="用户管理",operationId="enableDeveloper",summary="恢复开发者账号",
+            description="仅管理员可恢复未删除的开发者。保留原密码，须重新登录。",security=@SecurityRequirement(name="loginToken"))
+    @ApiResponse(responseCode="200",description="恢复成功，data 为空",content=@Content(mediaType="application/json",schema=@Schema(implementation=EmptyResult.class)))
+    @ApiResponse(responseCode="400",description="40001 参数错误，请检查输入",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
+    @ApiResponse(responseCode="401",description="40101 登录失效，请重新登录",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
+    @ApiResponse(responseCode="403",description="40301 需要管理员权限",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
+    @ApiResponse(responseCode="404",description="40401 开发者不存在，请刷新列表",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
+    @ApiResponse(responseCode="500",description="50001 服务异常，请稍后重试",content=@Content(mediaType="application/json",schema=@Schema(implementation=ErrorResult.class)))
+    public Result enable(@Parameter(description="开发者 ID",example="1900000000000000001") @PathVariable long id) {
+        admin();
+        if (db.update("update sys_user set enabled=true,updated_at=now() where id=? and role='DEVELOPER' and not deleted",id)==0)
+            throw new Failure(40401,"开发者不存在");
+        return Result.ok(null);
+    }
+
     @PostMapping("/users/{id}/disable")
     @Operation(tags = "用户管理", operationId = "disableDeveloper", summary = "停用开发者",
             description = "仅管理员可操作，同时注销该开发者的会话。", security = @SecurityRequirement(name = "loginToken"))

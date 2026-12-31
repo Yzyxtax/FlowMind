@@ -109,6 +109,10 @@ public class MigrationWorker implements org.springframework.beans.factory.Initia
                     migration_target_id=null,migration_error=?,updated_at=now() where id=?
                     """,error==null,error,job.kb);
             db.update("""
+                    update migration_preview set finished_at=clock_timestamp(),succeeded=?
+                    where kb_id=? and attempt=? and started_at is not null
+                    """,error==null,job.kb,job.attempt);
+            db.update("""
                     insert into user_notice(recipient_id,event_key,body)
                     select owner_id,?,'知识库「'||name||'」'||? from knowledge_base where id=?
                     on conflict do nothing

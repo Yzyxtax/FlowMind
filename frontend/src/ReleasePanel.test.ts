@@ -45,7 +45,17 @@ it('loads API logs and displays node errors only for this application',async()=>
     const row={traceId:'trace-1',version:1,runType:'API',status:'FAILED',startedAt:snapshot.createdAt}
     api.mockResolvedValueOnce([row])
     await click('日志')
+    expect(root.querySelector('.tab[aria-pressed=true]')?.textContent).toBe('日志')
+    expect(root.querySelector('.tab.primary')).toBeNull()
     expect(api).toHaveBeenCalledWith('logs?appId=123&page=1')
+    api.mockResolvedValueOnce({...row,appId:'123',releaseVersion:1,nodes:[{nodeId:'m',code:'MODEL_DISABLED'}]})
+    await click('详情')
+    expect(root.textContent).toContain('MODEL_DISABLED')
+    const calls=api.mock.calls.length
+    await click('收起详情')
+    expect(root.querySelector('.trace')).toBeNull()
+    expect(root.textContent).toContain('trace-1')
+    expect(api).toHaveBeenCalledTimes(calls)
     api.mockResolvedValueOnce({...row,appId:'123',releaseVersion:1,nodes:[{nodeId:'m',code:'MODEL_DISABLED'}]})
     await click('详情')
     expect(root.textContent).toContain('MODEL_DISABLED')

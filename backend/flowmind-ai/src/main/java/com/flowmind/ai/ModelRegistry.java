@@ -41,6 +41,7 @@ public class ModelRegistry {
                 case when not enabled or disable_at<=statement_timestamp() then 'DISABLED'
                      when disable_at is null then 'ACTIVE' else 'DEPRECATING' end as status,
                 disable_at as "disableAt",disable_reason as "disableReason",plan_version as "planVersion",
+                unit_price::text as "unitPrice",currency,token_unit as "tokenUnit",
                 is_default as "isDefault",'********' as "maskedKey"
                 """ : "id::text as id,name,model_type as type,is_default as \"isDefault\"";
         return db.queryForList("select " + fields + " from model_config where (enabled and disable_at is null) or ? order by created_at desc",admin);
@@ -144,6 +145,17 @@ public class ModelRegistry {
 
     public void change(long id, Action action, long version, OffsetDateTime deadline,
                        String reason, Long replacement) {
+        change(id,action,version,deadline,reason,replacement,List.of());
+    }
+
+    public void change(long id, Action action, long version, OffsetDateTime deadline,
+                       String reason, Long replacement, List<OffsetDateTime> reminders) {
+        Set<java.time.Instant> unique = new HashSet<>();
+        for (var at : reminders) {
+            if (action!=Action.SCHEDULE || deadline==null || at==null || !at.isBefore(deadline)
+                    || !unique.add(at.toInstant().truncatedTo(java.time.temporal.ChronoUnit.MICROS)))
+                throw new Failure(40001,"提醒不可重复且必须早于计划截止时间");
+        }
         if (action==Action.ENABLE) {
             // Do not hold the write lock while contacting a supplier.
             State before = state(id);
@@ -192,6 +204,14 @@ public class ModelRegistry {
                             where id=? and (not ? or ?::timestamptz>clock_timestamp())
                             """,planned,planned?deadline:null,reason,id,planned,deadline);
                     if (changed==0) throw new Failure(40001,"请选择未来时间");
+                    for (var at : unique) {
+                        var time = at.atOffset(java.time.ZoneOffset.UTC);
+                        if (db.update("""
+                                insert into model_reminder(model_id,plan_version,due_at)
+                                select id,plan_version,?::timestamptz from model_config
+                                where id=? and ?::timestamptz>clock_timestamp() and ?::timestamptz<disable_at
+                                """,time,id,time,time)!=1) throw new Failure(40001,"提醒须晚于现在且早于截止时间");
+                    }
                     if (replacement!=null) prefer(replacement,model.kind);
                     if (!planned) {
                         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

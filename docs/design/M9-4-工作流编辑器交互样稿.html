@@ -1,0 +1,164 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowMind · 工作流编辑器评审</title>
+<style>
+*{box-sizing:border-box}body{--p:#5148d9;--l:#e2e7ef;--t:#eeedff;--m:#647187;margin:0;color:#19243a;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit;background:white;border:1px solid var(--l);border-radius:8px;padding:7px 11px;max-width:100%}button,summary,select{cursor:pointer}button:hover,.active{background:var(--t);color:var(--p)}button:disabled{opacity:.45;cursor:default}button.primary{background:var(--p);color:white;border-color:transparent}button.primary:hover{background:#4037bf}
+header,.row,footer,.title{display:flex;align-items:center;gap:8px}header{height:66px;padding:0 18px;border-bottom:1px solid var(--l)}.grow{flex:1}small,.muted{color:var(--m);font-size:12px}.plain{border:0;padding:5px 8px}.logo,i{display:inline-grid;place-items:center;border-radius:9px;width:32px;height:32px;background:var(--c,var(--p));color:white;font:600 16px Segoe UI;flex:none}.logo{font-size:21px}strong{font-size:16px}header select{font-weight:600;border:0}
+main{display:flex;min-height:0;flex:1;position:relative}aside{padding:18px;width:210px;overflow:auto;border-right:1px solid var(--l);background:white}#right{width:322px;border-left:1px solid var(--l);border-right:none}section{flex:1;display:flex;flex-direction:column;min-width:0}
+.title{justify-content:space-between;margin-bottom:16px}input,textarea,aside select{width:100%}textarea{resize:vertical;min-height:78px}label,details{display:block;margin-top:16px}label>input,label>textarea,label>select{margin-top:6px}summary{font-weight:600}hr{border:0;border-top:1px solid var(--l);margin:18px 0}h4{font-size:12px;color:var(--m);margin:20px 0 5px;font-weight:500}.lib{width:100%;border:none;display:flex;gap:10px;align-items:center;margin:3px 0;padding:7px 4px}.lib i{width:28px;height:28px;font-size:14px}.lib span{margin-left:auto;color:var(--m)}
+#view{flex:1;min-height:0;overflow:hidden;position:relative;background:radial-gradient(#d6dbe8 1px,transparent 1px) #f7f8fc 0 0/19px 19px;touch-action:none;cursor:grab}
+#world{position:absolute;transform-origin:0 0}svg{position:absolute;overflow:visible;width:1px;height:1px}.card{position:absolute;width:184px;height:94px;padding:13px;background:white;border:1px solid #ced6e5;border-radius:13px;box-shadow:0 3px 9px #19243a0c;user-select:none}.card b,.card small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.card small{margin-top:10px}.sel{outline:2px solid var(--p);box-shadow:0 0 0 6px #5148d916}.port{position:absolute;top:50%;left:-7px;border:2px solid var(--p);width:13px;height:13px;border-radius:50%;background:white;transform:translateY(-50%)}.out{left:auto;right:-8px;cursor:crosshair}.out:hover{background:var(--p);scale:1.2}.good{outline:3px solid #009b7e}.bad{outline:3px solid #da4851}.badge{position:absolute;top:-28px;right:0;color:#176753;background:white;padding:1px 7px;border-radius:6px;font-size:12px}.branch{position:absolute;right:10px;font-size:11px;color:var(--m)}
+.float{position:absolute;display:flex;align-items:center;background:white;border:1px solid var(--l);box-shadow:0 3px 12px #19243a0b;border-radius:10px;padding:4px;bottom:16px;left:16px;cursor:auto}.hint{position:absolute;top:15px;left:18px;color:var(--m);font-size:12px;pointer-events:none}
+footer{border-top:1px solid var(--l);padding:6px 13px}#tray{height:31vh;overflow:auto;border-top:1px solid var(--l);padding:16px 20px;line-height:1.8;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:minmax(200px,1fr) minmax(200px,1.2fr);gap:24px}pre{white-space:pre-wrap;background:#f7f8fc;padding:10px;overflow-wrap:anywhere}.purple{color:var(--p)}.danger{color:#bd3645}.pick{width:100%;text-align:left;margin-top:6px;overflow-wrap:anywhere}dialog{border:1px solid var(--l);border-radius:16px;width:380px;padding:22px;color:inherit}dialog::backdrop{background:#19243a40}#toast{position:fixed;top:76px;left:50%;transform:translateX(-50%);background:#19243a;color:white;border-radius:10px;padding:9px 16px;z-index:8;pointer-events:none}[hidden]{display:none!important}
+@media(max-width:1280px){aside{width:182px;padding:14px}#right{width:292px}.wide{display:none}}
+@media(max-width:1000px){aside{position:absolute;z-index:3;inset:0 auto 0 0;box-shadow:0 5px 25px #19243a19}#right{left:auto;right:0}header{padding:0 8px;gap:4px}header button,header select{padding:6px}header select{max-width:155px}.logo,#saveState{display:none}.hint{max-width:55%}}
+</style>
+<header><button class="plain" id="back">← 我的应用</button><span class="logo">F</span><select id="scene" aria-label="示例工作流"><option>员工手册问答</option><option>订单查询分支</option></select><small id="saveState"></small><span class="grow"></span><button id="libBtn">＋ 节点</button><button id="check">检查草稿</button><button id="save">保存草稿</button><button class="primary" id="test">▷ 试运行</button></header>
+<main><aside id="left"><div class="title"><strong>节点库</strong><button class="plain" id="fold" aria-label="收起节点库">«</button></div><input placeholder="搜索节点" id="search"><div id="library"></div><hr><small>点击添加，或拖入画布</small></aside>
+<section><div id="view"><div id="world"></div><div class="hint">交互样稿 · 拖动空白平移，滚轮缩放<br>从右侧圆点拖至目标节点正文</div>
+<div class="float"><button class="plain" id="minus" aria-label="缩小">−</button><button class="plain" id="percent"></button><button class="plain" id="plus" aria-label="放大">＋</button><button class="plain" id="fit">适配画布</button><select class="plain" id="locate" aria-label="定位节点"></select></div></div>
+<footer><button class="plain" id="results">运行结果</button><button class="plain" id="issues">校验问题</button><small id="status" class="grow"></small><button class="plain" id="expand" hidden>放大</button><button class="plain" id="closeTray" hidden>收起 ↓</button></footer><div id="tray" hidden></div></section>
+<aside id="right"></aside></main><dialog id="picker"></dialog><div id="toast" hidden role="status"></div>
+<script>
+const $=s=>document.getElementById(s),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const types=['开始','知识检索','大语言模型','条件分支','HTTP 请求','变量聚合','结束'],icons=['▷','▤','✦','⑂','↗','⋈','✓'],colors=['#16977f','#3676dc','#6553dc','#cc8125','#167caa','#9560cd','#344966'],fields=[['question'],['chunks','count'],['text'],['conditionResult'],['status','body'],['merged'],[]]
+const icon=t=>'<i style="--c:'+colors[t]+'">'+icons[t]+'</i>'
+let ns,es,sel,z=1,x=0,y=0,drag,seq=0,timer,dirty=false,running=false,rows=[],answer='',state='',version=8,tab='',question='员工请假需要提交什么材料？',mode=0
+const node=id=>ns.find(n=>n.id===id),edge=id=>es.find(e=>e.id===id),incoming=id=>es.filter(e=>e.b===id)
+function say(s){clearTimeout(timer);$('toast').textContent=s;$('toast').hidden=false;timer=setTimeout(()=>$('toast').hidden=true,2400)}
+function mark(v=true){dirty=v;$('saveState').textContent='草稿 v'+version+(v?' · 未保存':' · 已保存')}
+function make(t,id,a,b,name=types[t],text=''){return {t,id,x:a,y:b,name,text,model:'DeepSeek Chat',kb:'员工手册',top:5,variable:'question',op:'等于',method:'GET',refs:{}}}
+function link(a,b,p='output'){es.push({a,b,p,id:'e'+ ++seq})}
+function init(){
+ns=[make(0,'start',0,0),make(1,'kb',246,0,'检索员工手册','{{start.question}}'),make(2,'llm',492,0,'生成回答','请根据以下资料回答员工问题。\n\n参考资料：{{kb.chunks}}\n问题：{{start.question}}'),make(6,'end',738,0,'结束','{{llm.text}}')]
+es=[];sel='llm'
+if($('scene').selectedIndex){
+ns=[make(0,'start',0,0),make(3,'ifElse',234,0,'缺少订单号','{{start.question}}'),make(2,'ask',468,-100,'提示补充','请提示用户填写订单号'),make(4,'http',468,100,'查询订单','https://example.org/orders'),make(2,'llm',702,100,'整理订单','整理以下信息：{{http.body}}'),make(5,'merge',936,0,'合并回答'),make(6,'end',1170,0,'结束','{{merge.merged}}')]
+link('start','ifElse');link('ifElse','ask','true');link('ifElse','http','false');link('http','llm');link('ask','merge');link('llm','merge');link('merge','end');sel='merge';incoming(sel).forEach(e=>node(sel).refs[e.id]='{{'+e.a+'.text}}')
+}else{link('start','kb');link('kb','llm');link('llm','end')}
+question=$('scene').selectedIndex?'A1024':'员工请假需要提交什么材料？';rows=[];state=answer=$('status').textContent='';mark(false);closePanel();library();inspect();if(innerWidth<=1000)$('right').hidden=true;fit()}
+function library(){$('library').innerHTML=['输入与输出','智能处理','逻辑控制','外部服务'].map((g,k)=>{let list=[[0,6],[2,1],[3,5],[4]][k].filter(t=>types[t].toLowerCase().includes($('search').value.toLowerCase()));return list.length?'<h4>'+g+'</h4>'+list.map(t=>'<button class="lib" draggable="true" data-t="'+t+'" '+(running||([0,6].includes(t)&&ns.some(n=>n.t===t))?'disabled':'')+'>'+icon(t)+types[t]+'<span>＋</span></button>').join(''):''}).join('')||'无匹配节点'}
+function add(t,pt){if(running||([0,6].includes(t)&&ns.some(n=>n.t===t)))return
+let n=make(t,'node'+ ++seq,...(pt||[($('view').clientWidth/2-x)/z,($('view').clientHeight/2-y)/z]));n.x-=92;n.y-=47;if(!pt)while(ns.some(m=>Math.abs(n.x-m.x)<200&&Math.abs(n.y-m.y)<110))n.y+=130;ns.push(n);mark();library();choose(n.id);if(!pt)center(n)}
+$('library').onclick=e=>{let b=e.target.closest('button');if(b)add(+b.dataset.t)}
+$('library').ondragstart=e=>e.dataTransfer.setData('text/plain',e.target.dataset.t)
+$('search').oninput=library
+const view=$('view'),world=$('world'),right=$('right'),tray=$('tray')
+function point(e){let r=view.getBoundingClientRect();return [(e.clientX-r.left-x)/z,(e.clientY-r.top-y)/z]}
+view.ondragover=e=>e.preventDefault();view.ondrop=e=>{e.preventDefault();let t=e.dataTransfer.getData('text/plain');if(/^[0-6]$/.test(t))add(+t,point(e))}
+function transform(){world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')';$('percent').textContent=Math.round(z*100)+'%'}
+function center(n){x=view.clientWidth/2-(n.x+92)*z;y=view.clientHeight/2-(n.y+47)*z;transform()}
+function fit(){if(!ns.length)return;let a=Math.min(...ns.map(n=>n.x)),b=Math.min(...ns.map(n=>n.y)),w=Math.max(...ns.map(n=>n.x))+184-a,h=Math.max(...ns.map(n=>n.y))+94-b;z=Math.max(.25,Math.min(1.15,(view.clientWidth-66)/w,(view.clientHeight-110)/h));center({x:a+w/2-92,y:b+h/2-47})}
+function zoom(v,a=view.clientWidth/2,b=view.clientHeight/2){let q=Math.min(2,Math.max(.25,v));x=a-(a-x)*q/z;y=b-(b-y)*q/z;z=q;transform()}
+view.onwheel=e=>{e.preventDefault();let r=view.getBoundingClientRect();zoom(z*(e.deltaY>0?.9:1.1),e.clientX-r.left,e.clientY-r.top)}
+$('plus').onclick=()=>zoom(z+.1);$('minus').onclick=()=>zoom(z-.1);$('percent').onclick=()=>zoom(1);$('fit').onclick=fit
+const ports=t=>t===6?[]:t===3?['true','false']:['output'],offset=p=>p==='true'?26:p==='false'?68:47
+function curve(n,p,a,b){let l=n.x+184,u=n.y+offset(p),d=Math.max(28,Math.abs(a-l)*.5);return 'M'+l+' '+u+' C'+(l+d)+' '+u+' '+(a-d)+' '+b+' '+a+' '+b}
+function draw(){
+world.innerHTML='<svg>'+es.map(e=>{let b=node(e.b),d=curve(node(e.a),e.p,b.x,b.y+47);return '<path fill="none" stroke="'+(sel===e.id?'#5148d9':'#95a3bc')+'" stroke-width="'+(sel===e.id?4:2.5)+'" d="'+d+'"/><path data-id="'+e.id+'" stroke="transparent" stroke-width="16" fill="none" style="cursor:pointer" d="'+d+'"/>'}).join('')+'<path id="wire" stroke="#5148d9" stroke-dasharray="6 4" stroke-width="3" fill="none" pointer-events="none"/></svg>'+ns.map(n=>{
+let r=rows.find(r=>r.id===n.id)
+return '<div data-id="'+n.id+'" class="card '+(sel===n.id?'sel':'')+'" style="left:'+n.x+'px;top:'+n.y+'px">'+(r?'<span class="badge">'+r.status+'</span>':'')+'<div class="row">'+icon(n.t)+'<b>'+esc(n.name)+'</b></div><small>'+esc([n.variable+' · 输入',n.kb+' · Top '+n.top,n.model,'真 / 假',n.method+' · HTTPS',incoming(n.id).length+' 条入边','最终回答'][n.t])+'</small>'+(n.t?'<span class="port"></span>':'')+ports(n.t).map(p=>'<span data-p="'+p+'" class="port out" style="top:'+offset(p)+'px"></span>'+(n.t===3?'<span class="branch" style="top:'+(offset(p)-10)+'px">'+(p==='true'?'真':'假')+'</span>':'')).join('')+'</div>'}).join('')
+$('locate').innerHTML='<option value="">定位节点</option>'+ns.map(n=>'<option value="'+n.id+'">'+esc(n.name)+'</option>').join('')}
+function choose(id){sel=id;inspect();draw()}
+function locate(id){choose(id);if(node(id))center(node(id))}
+$('locate').onchange=e=>locate(e.target.value)
+function ancestors(id){let s=new Set();function walk(i){for(let e of incoming(i))if(!s.has(e.a)){s.add(e.a);walk(e.a)}}walk(id);return s}
+function reason(a,b,p){if(!b)return '请拖到节点正文';if(a===b||ancestors(a).has(b))return '不能形成环路';if(!node(b).t)return '开始节点没有输入端口';if(es.some(e=>e.a===a&&e.p===p))return '该出口已有连线，请先删除原连线';if(node(b).t!==5&&incoming(b).length)return '只有聚合节点可接收多条入边';return ''}
+view.onpointerdown=e=>{
+if(e.button||e.target.closest('.float'))return
+let id=e.target.closest('[data-id]')?.dataset.id,p=e.target.dataset.p
+if(edge(id))return choose(id)
+if(running&&id)return choose(id)
+let n=node(id);drag={id,p,a:e.clientX,b:e.clientY,x:n?n.x:x,y:n?n.y:y};view.setPointerCapture(e.pointerId)}
+view.onpointermove=e=>{if(!drag)return;let d=drag,a=e.clientX-d.a,b=e.clientY-d.b,n=node(d.id);if(Math.abs(a)+Math.abs(b)<3&&!d.moved)return;d.moved=true
+if(d.p){let pt=point(e);$('wire').setAttribute('d',curve(n,d.p,...pt));world.querySelectorAll('.card').forEach(c=>c.classList.remove('good','bad'));let c=document.elementFromPoint(e.clientX,e.clientY)?.closest('.card');d.target=c?.dataset.id;c?.classList.add(reason(d.id,d.target,d.p)?'bad':'good')}
+else if(n){n.x=d.x+a/z;n.y=d.y+b/z;mark();draw()}else{x=d.x+a;y=d.y+b;transform()}}
+view.onpointerup=()=>{let d=drag;drag=null;if(!d)return;if(d.p){let why=reason(d.id,d.target,d.p);if(why){say(why);draw()}else{link(d.id,d.target,d.p);mark();choose(d.target);say('已连接到输入端口')}}else if(!d.moved)choose(d.id)}
+view.onpointercancel=()=>{drag=null;draw()}
+function remove(){if(running)return;ns=ns.filter(n=>n.id!==sel);es=es.filter(e=>![e.a,e.b,e.id].includes(sel));mark();library();choose()}
+function scope(id){let paths=incoming(id).map(e=>new Set([e.a,...scope(e.a)]));return [...(paths[0]||[])].filter(v=>paths.every(p=>p.has(v)))}
+function refs(id,e){return (e?[e.a,...scope(e.a)]:scope(id)).flatMap(i=>(node(i).t?fields[node(i).t]:[node(i).variable]).map(f=>[node(i).name,'{{'+i+'.'+f+'}}']))}
+function inspect(){
+let n=node(sel),e=edge(sel);right.hidden=!n&&!e;if(right.hidden)return
+if(innerWidth<=1000)$('left').hidden=true
+const field=(label,k,kind='input',opts=[])=>'<label>'+label+(kind==='select'?'<select data-k="'+k+'">'+opts.map(o=>'<option '+(o===n[k]?'selected':'')+'>'+o+'</option>').join('')+'</select>':kind==='area'?'<textarea data-k="'+k+'" rows="4">'+esc(n[k])+'</textarea>':'<input data-k="'+k+'" value="'+esc(n[k])+'">')+'</label>'
+const template=(label,k='text')=>field(label,k,'area')+'<button class="plain purple" data-var="'+k+'">＋ 插入变量</button>'
+let s='<div class="title"><strong>'+(n?'节点属性':'连线属性')+'</strong><button class="plain" id="hide" aria-label="关闭属性">×</button></div>'
+if(e)s+=esc(node(e.a).name)+' · '+e.p+' → '+esc(node(e.b).name)+' · input'
+else{
+s+='<div class="row">'+icon(n.t)+'<b>'+types[n.t]+'</b><small>'+n.id+'</small></div>'+field('节点名称','name')+'<hr>'
+switch(n.t){
+case 0:s+=field('输入变量','variable')+'<small>string · 必填</small>';break
+case 1:s+=field('知识库','kb','select',['员工手册','财务制度'])+template('检索问题')+field('召回数量','top');break
+case 2:s+=field('聊天模型','model','select',['DeepSeek Chat','通用聊天模型'])+template('用户提示词')+'<details><summary>系统提示词与模型参数</summary>'+template('系统提示词','system')+field('温度','temp')+field('最大 Token 数','tokens')+'</details>';break
+case 3:s+=template('左值')+field('运算符','op','select',['等于','不等于','大于','大于等于','小于','小于等于'])+field('右值（留空表示空串）','rhs');break
+case 4:s+=field('请求方法','method','select',['GET','POST'])+field('HTTPS 地址','text')+template('查询参数 JSON','query')+'<small>仅限允许的地址，请勿填写凭据。</small>';break
+case 5:s+='按顺序取首个可用值'+incoming(sel).map((a,i)=>'<label>'+ (i+1)+' · '+esc(node(a.a).name)+'</label><div class="row"><button class="pick" data-var="'+a.id+'">'+esc(n.refs[a.id]||'选择变量')+'</button>'+(i?'<button data-up="'+a.id+'">↑</button>':'')+'</div>').join('');break
+case 6:s+=template('输出模板')}
+if(n.t!==6)s+='<hr><small>输出变量</small><div class="purple">'+esc((n.t?fields[n.t]:[n.variable]).join(' · '))+'</div>'}
+right.innerHTML=s+'<hr><button class="danger" id="remove">删除'+(n?'节点':'连线')+'</button>'
+$('hide').onclick=()=>choose();$('remove').onclick=remove
+right.querySelectorAll('[data-k]').forEach(f=>f.oninput=()=>{n[f.dataset.k]=f.value;mark();draw()})
+right.querySelectorAll('[data-var]').forEach(b=>b.onclick=()=>pick(n,b.dataset.var))
+right.querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>{let a=edge(b.dataset.up),prev=incoming(sel)[incoming(sel).indexOf(a)-1];es.splice(es.indexOf(a),1);es.splice(es.indexOf(prev),0,a);mark();inspect()})
+if(running)right.querySelectorAll('input,textarea,select,button:not(#hide)').forEach(f=>f.disabled=true)}
+function pick(n,k){let dlg=$('picker'),a=edge(k),f=right.querySelector('[data-k="'+k+'"]'),list=refs(n.id,a)
+dlg.innerHTML='<div class="title"><strong>选择上游变量</strong><button class="plain" id="exit">×</button></div><input id="filter" placeholder="搜索节点或字段"><div id="options"></div>'
+$('exit').onclick=()=>dlg.close()
+function render(){$('options').innerHTML=list.map(([title,v],i)=>(title+v).toLowerCase().includes($('filter').value.toLowerCase())?'<button class="pick" data-index="'+i+'">'+esc(title)+'<br><span class="purple">'+esc(v)+'</span></button>':'').join('')||'没有匹配的上游变量'}
+$('filter').oninput=render;render();dlg.showModal()
+$('options').onclick=e=>{let b=e.target.closest('button');if(!b)return;let v=list[b.dataset.index][1];dlg.close();if(a){n.refs[k]=v;inspect()}else{f.setRangeText(v,f.selectionStart,f.selectionEnd,'end');n[k]=f.value;f.focus()}mark()}}
+function problems(){let out=[]
+for(let t of [0,6])if(!ns.some(n=>n.t===t))out.push(['','缺少'+types[t]+'节点'])
+for(let n of ns){let fail=s=>out.push([n.id,n.name+' · '+s])
+if(n.t&&!incoming(n.id).length)fail('缺少输入连线')
+for(let p of ports(n.t))if(!es.some(e=>e.a===n.id&&e.p===p))fail('出口 '+p+' 未连接')
+if(n.t&&n.t!==5&&!n.text.trim())fail('请补充配置')
+if(n.t===1&&(!Number.isInteger(+n.top)||+n.top<1))fail('召回数量应为正整数')
+if(n.t===5)for(let e of incoming(n.id))if(!refs(n.id,e).some(r=>r[1]===n.refs[e.id]))fail('请选择来自 '+node(e.a).name+' 的变量')
+for(let v of [n.text,n.system,n.query].join(' ').match(/{{[^}]+}}/g)||[])if(!refs(n.id).some(r=>r[1]===v))fail('引用不可用 '+v)}
+return out}
+function panel(t){tab=t;tray.hidden=$('closeTray').hidden=$('expand').hidden=false;for(let i of ['results','issues'])$(i).classList.toggle('active',i===t)}
+function closePanel(){tab='';tray.hidden=$('closeTray').hidden=$('expand').hidden=true;for(let i of ['results','issues'])$(i).classList.remove('active')}
+function check(){panel('issues');let p=problems();tray.innerHTML='<b>草稿检查 · '+p.length+' 个问题</b>'+ (p.length?p.map(([id,s])=>'<button class="pick danger" data-go="'+id+'">'+esc(s)+'</button>').join(''):'<p>示例连线与变量检查通过</p>');tray.querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.go?locate(b.dataset.go):$('left').hidden=false)}
+$('check').onclick=$('issues').onclick=check;$('closeTray').onclick=closePanel;$('expand').onclick=()=>{let more=tray.style.height!=='52vh';tray.style.height=more?'52vh':'31vh';$('expand').textContent=more?'还原':'放大'}
+function save(){version++;mark(false);say('草稿已模拟保存，仅本页有效')}
+$('save').onclick=save
+function input(){panel('input');tray.innerHTML='<div class="grid"><div><b>试运行输入</b><label>'+esc(ns.find(n=>!n.t)?.variable)+' *<input id="question" value="'+esc(question)+'"></label></div><div><b>模拟场景</b><label><select id="mode"><option>成功 · 流式回答</option><option>长回答</option><option>模型失败</option><option>连接中断</option><option>保存冲突</option></select></label><p><button class="primary" id="startRun">保存并试运行</button></p></div></div><small>仅模拟展示，不调用真实服务。可在生成时点击中断。</small>'
+$('mode').selectedIndex=mode;$('mode').onchange=e=>mode=e.target.selectedIndex;$('question').oninput=e=>question=e.target.value
+$('startRun').onclick=()=>{if(mode===4){mark();say('版本冲突，本地修改已保留');return}
+if(problems().length)return check()
+if(!question.trim()){$('question').setCustomValidity('请填写输入');$('question').reportValidity();$('question').oninput=e=>{e.target.setCustomValidity('');question=e.target.value};return}
+save();run()}}
+let tick
+function results(){panel('results');tray.innerHTML='<div class="grid"><div><strong>节点轨迹</strong> <small>模拟数据</small><div id="steps"></div></div><div><strong id="heading"></strong><p id="answer" style="white-space:pre-wrap"></p></div></div>';refresh()}
+function refresh(){
+$('status').textContent=state
+if(tab!=='results')return
+$('heading').textContent=state==='成功'?'最终回答':state||'尚未运行'
+$('answer').textContent=answer||'点击右上角「试运行」填写输入'
+for(let [i,r] of rows.entries()){
+let el=$('step'+i)
+if(!el){el=document.createElement('details');el.id='step'+i;$('steps').append(el)}
+if(el.dataset.s===r.status)continue;el.dataset.s=r.status
+el.innerHTML='<summary>'+ (i+1)+'　'+esc(r.name)+' · '+r.status+'　<small>'+ (r.ms==null?'—':r.ms+' ms')+'</small></summary><small>输入摘要 · '+(i?'上游数据':'用户问题')+'（已脱敏）</small><br>输出 · '+esc(r.output||'—')+'<details><summary>脱敏 JSON</summary><pre>'+esc(JSON.stringify({nodeId:r.id,status:r.status,durationMs:r.ms,outputs:r.output},null,2))+'</pre></details>'}}
+function lock(v){running=v;$('test').textContent=v?'中断运行':'▷ 试运行';$('save').disabled=$('scene').disabled=v;library();inspect();draw();refresh()}
+function finish(s){clearTimeout(tick);state=s;let r=rows.at(-1);if(r?.status==='运行中'){r.status=s.includes('失败')?'失败':'中断';r.ms=640}if(s!=='成功')answer=s+'。请检查节点配置或重新试运行。';lock(false)}
+function run(){rows=[];answer='';state='运行中';results();lock(true)
+let order=[];while(order.length<ns.length){let n=ns.find(n=>!order.includes(n)&&incoming(n.id).every(e=>order.includes(node(e.a))));if(!n)return finish('图结构异常');order.push(n)}
+let msg=$('scene').selectedIndex?'订单已受理，预计两个工作日内发货。':'请先填写请假申请表，注明假期类型、起止日期和事由，提交直属主管审批。'
+if(mode===1)msg=Array.from({length:18},(_,i)=>(i+1)+'. '+msg).join('\n\n')
+function next(){let n=order.shift();if(!n){answer=msg;return finish('成功')}
+let skip=n.id==='ask'&&$('scene').selectedIndex,r={id:n.id,name:n.name,status:'运行中'};rows.push(r);draw();refresh()
+function done(){r.status=skip?'跳过':'成功';r.ms=skip?0:120+rows.length*45;r.output=skip?'': ['问题已接收','命中 3 个片段','文本已生成','false','200','已合并','见最终回答'][n.t];refresh();draw();tick=setTimeout(next,230)}
+if(n.t===2&&!skip){let i=0;function chunk(){i+=mode===1?8:1;if(i===8&&[2,3].includes(mode))return finish(mode===2?'运行失败 · 模型服务不可用':'连接中断 · 未收到终态');answer=msg.slice(0,i);refresh();if(i<msg.length)tick=setTimeout(chunk,65);else done()}chunk()}else tick=setTimeout(done,320)}
+next()}
+$('test').onclick=()=>running?finish('已手动中断'):input();$('results').onclick=results
+$('fold').onclick=()=>$('left').hidden=true;$('libBtn').onclick=()=>{if(innerWidth<=1000)right.hidden=true;$('left').hidden=!$('left').hidden}
+$('back').onclick=()=>{if(!dirty||confirm('存在未保存的更改，确认离开？'))say('样稿演示到此为止，未跳转')}
+$('scene').onchange=e=>{if(dirty&&!confirm('切换示例会重置本页修改，继续吗？')){e.target.selectedIndex=1-e.target.selectedIndex;return}init()}
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
+if(innerWidth<=1280)$('left').hidden=true
+window.onresize=()=>{if(innerWidth<=1000)$('left').hidden=right.hidden=true;fit()}
+init()
+</script></html>

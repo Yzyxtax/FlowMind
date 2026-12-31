@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowMind · M9-1 公共布局评审</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#19243a;--muted:#647187;--line:#e2e7ef;--brand:#5148d9;--tint:#eeedff}
+body{margin:0;background:#f7f8fc;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 13px;min-width:0}
+button,select{cursor:pointer}button,.row,header,.brand,.item,.identity{display:flex;align-items:center;gap:10px}
+button:hover{background:#f3f4fa}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #948cf8;outline-offset:2px}
+svg{width:19px;height:19px;flex:none;vertical-align:middle}small,.muted{color:var(--muted)}small{font-size:12px}
+aside{position:fixed;inset:0 auto 0 0;width:222px;background:white;border-right:1px solid var(--line);padding:0 15px;display:flex;flex-direction:column;overflow:auto;z-index:2}
+.brand{height:78px;flex:none;padding:0 10px;font-size:22px;font-weight:700;letter-spacing:-.7px}
+.brand svg{width:34px;height:34px}
+nav small,.tools small{display:block;margin:24px 12px 9px;letter-spacing:1px}
+nav button{width:100%;border:0;color:#526078;padding:11px 14px;margin-bottom:4px;gap:13px}
+nav button[aria-current]{color:var(--brand);background:var(--tint);font-weight:600}
+.tools{margin-top:auto;padding:14px 6px 20px}
+.tools section{border-top:1px dashed #d5dbe7;padding:0 6px}
+.tools select{display:block;width:100%;padding:6px 8px;margin-top:7px;font-size:13px;background:#fafbfe}
+.tools small{margin:16px 0 10px}
+main{margin-left:222px}
+header{height:68px;background:white;border-bottom:1px solid var(--line);padding:0 3.4%;gap:16px}
+header button,.flat{border:0;background:transparent;padding:7px}
+.spacer{flex:1}.avatar{display:grid;place-items:center;border-radius:50%;background:#dfebff;color:#2856a1;width:33px;height:33px;font-weight:600}
+.bell{position:relative}.bell:after{position:absolute;content:"";width:7px;height:7px;border-radius:100%;background:#ec6353;top:6px;right:7px;border:2px solid white}
+.wrap{max-width:1460px;margin:auto;padding:32px 3.4%}
+h1,h2,h3,p{margin:0}h1{font-size:24px}h2{font-size:18px}h3{font-size:16px}
+.primary,.primary:hover{background:var(--brand);color:white;border-color:transparent;box-shadow:0 2px 4px #4732ad20}
+.primary:hover{background:#4038bc}
+.tabs{margin:22px 0;flex-wrap:wrap;gap:5px}
+.tabs button{border:none;background:transparent;color:var(--muted);padding:6px 12px}
+.tabs .on{background:#e8e7fc;color:#4941bb;font-weight:600}
+.search{display:flex;align-items:center;gap:8px;background:white;border:1px solid var(--line);border-radius:8px;color:var(--muted);padding:0 10px}
+.search input{border:none;width:175px;padding:7px 0;color:var(--ink)}
+#content{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(294px,100%),1fr));gap:20px}
+article,.empty,.item{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 5px #28376304;min-width:0}
+article{overflow:hidden;transition:box-shadow .2s}
+article:hover{box-shadow:0 5px 18px #2535630e;border-color:#cdd2e2}
+.graph{height:112px;background-color:var(--wash);background-image:radial-gradient(#52659224 .85px,transparent 1px);background-size:13px 13px;display:grid;place-items:center;position:relative}
+.graph>svg{width:100%;height:100px;color:var(--accent)}
+.copy{padding:17px 19px 13px}.copy p{margin:6px 0 17px;font-size:13px;color:var(--muted);min-height:42px}
+.tag{font-size:12px;border-radius:5px;background:#f1f3f8;color:#556279;padding:2px 8px;white-space:nowrap}
+.live{background:#e5f8f1;color:#0d7555}.warn{background:#fff2d9;color:#975409}
+.foot{border-top:1px solid #eef0f6;padding-top:11px}
+.link{color:var(--brand);font-weight:500;border:none;padding:4px;background:transparent;font-size:13px}
+.item,.empty{grid-column:1/-1}.item{padding:20px;gap:15px}.item>svg{width:24px;height:24px;color:var(--brand)}.item p{font-size:13px;color:var(--muted)}
+.empty{text-align:center;padding:75px 20px}.empty svg{width:38px;height:38px;color:var(--brand);margin-bottom:12px}.empty button{margin:18px auto 0}
+dialog{border:0;border-radius:16px;padding:26px;width:min(430px,92vw);color:var(--ink);box-shadow:0 20px 70px #20325830}
+dialog::backdrop{background:#15233d52}dialog p{margin:18px 0;color:#536078;white-space:pre-line}
+#menu{display:none}
+@media(max-width:950px){aside{display:none}.opened aside{display:flex;box-shadow:0 0 0 100vw #1c254443}main{margin:0}#menu{display:flex}.wrap{padding:22px}.opened #menu{position:fixed;left:228px;z-index:3;background:white}}
+@media(max-width:600px){header{gap:6px}.identity span:last-child,.crumb{display:none}.wrap{padding:18px 14px}.search{width:100%;margin-top:9px}.search input{flex:1}.item{flex-wrap:wrap}.tabs button{padding:6px 9px}h1{font-size:21px}}
+</style>
+<aside>
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#5148d9"/><path d="M9 26V14a5 5 0 015-5h12M9 24l7-7h9" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/><circle cx="25" cy="24.5" r="3.5" fill="#b9f2df"/></svg>FlowMind</div>
+<nav></nav>
+<div class="tools"><section><small>样稿工具 · M9-1</small>
+<select id="role" aria-label="预览角色"><option>开发者视角</option><option>管理员视角</option></select>
+<select id="state" aria-label="预览状态"><option>正常内容</option><option>加载中</option><option>空数据</option><option>无权限</option><option>服务异常</option></select>
+</section></div>
+</aside>
+<main>
+<header><button id="menu" aria-label="展开或收起导航" aria-expanded="false"></button><span class="muted crumb">工作台　/</span><strong id="crumb"></strong><div class="spacer"></div>
+<button class="bell" aria-label="查看消息"></button>
+<button class="identity"><span class="avatar">林</span><span id="account">林知远</span></button></header>
+<div class="wrap">
+<div class="row"><h1></h1><div class="spacer"></div><button class="primary" id="action"></button></div>
+<div class="tabs row"><div class="row" id="filters"></div><div class="spacer"></div><label class="search"><span></span><input type="search" aria-label="搜索"></label></div>
+<div id="content" aria-live="polite"></div>
+</div>
+</main>
+<dialog aria-labelledby="heading"><h2 id="heading"></h2><p></p><form method="dialog" class="row"><div class="spacer"></div><button class="primary">返回样稿</button></form></dialog>
+<script>
+const $=s=>document.querySelector(s)
+const paths={
+apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+bell:'M5 10a7 7 0 0114 0v4l2 3H3l2-3z M10 20q2 2 4 0',
+model:'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+users:'M14 21v-2a6 6 0 00-12 0v2 M12 7a4 4 0 11-8 0 4 4 0 018 0 M16 4q6 3 0 7 M17 14q5 2 5 7',
+search:'M17 10a7 7 0 11-14 0 7 7 0 0114 0 M15 15l6 6',
+plus:'M12 4v16 M4 12h16',menu:'M3 5h18 M3 12h18 M3 19h18',
+flow:'M3 6h6v6H3z M15 12h6v6h-6z M9 9h3v6h3',
+arrow:'M4 12h15 M13 6l6 6-6 6',alert:'M12 3L2 21h20z M12 10v4 M12 17v.3',
+play:'M7 4l12 8-12 8z',chat:'M3 4h18v13H9l-6 4z M8 9h8 M8 13h4'}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>'
+const pages={
+apps:['我的应用','创建应用','已发布','草稿',[
+['企业制度问答','检索员工手册与制度文件，回答休假、报销等常见问题。','已发布','12 分钟前','book'],
+['订单查询助手','按订单编号查询物流动态，并根据订单状态生成回复。','已发布','1 小时前','flow'],
+['会议纪要整理','从会议记录中提取主要结论、待办事项和负责人。','草稿','3 小时前','model'],
+['产品使用指南','结合产品文档，为用户提供分步骤的操作指引。','已发布','昨天','book'],
+['客服工单分流','识别问题类别，将售后咨询与技术问题分别处理。','草稿','昨天','flow'],
+['多语言文案助手','根据产品信息生成不同语言的商品介绍。','草稿','3 天前','chat']]],
+book:['知识库','创建知识库','可用','处理中',[['员工手册','28 份文档 · 116 个切片','可用'],['产品文档','12 份文档 · 已处理 9 份','处理中']]],
+bell:['站内通知','', '未读','已读',[['向量模型即将停用','员工手册仍在使用该模型，请在截止前核对迁移范围。','未读'],['文档处理完成','产品说明书现已可以检索。','已读']]],
+model:['模型管理','新增配置','已启用','即将停用',[['通用向量模型','向量模型 · 影响 3 个知识库 · 剩余 7 天','即将停用'],['通用对话模型','聊天模型 · 默认配置','已启用']]],
+users:['开发者管理','创建开发者','已启用','已停用',[['林知远','开发者 · 最近登录于今天','已启用'],['周清','开发者 · 最近登录于昨天','已启用']]]}
+const colors=[['#eeefff','#6456cd'],['#e5f6f2','#128978'],['#fff2e5','#ca732d'],['#e8f3ff','#3679c6'],['#f9eaf5','#b45499'],['#efedfd','#7556bb']]
+function graph(i,symbol){
+ const [wash,accent]=colors[i]
+ const node=(x,y,key,main=false)=>'<g transform="translate('+x+' '+y+')"><rect x="-20" y="-19" width="40" height="40" rx="11" fill="#233267" opacity=".07"/><rect x="-20" y="-21" width="40" height="40" rx="11" fill="'+(main?accent:'white')+'" stroke="'+accent+'" stroke-opacity=".22"/><g transform="translate(-11 -12) scale(.92)" fill="none" stroke="'+(main?'white':accent)+'" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[key]+'"/></g></g>'
+ const y=i%2?67:34
+ return '<div aria-hidden="true" class="graph" style="--wash:'+wash+';--accent:'+accent+'"><svg viewBox="0 0 300 100"><path d="M60 '+y+' C120 '+y+' 90 50 150 50 S185 '+(100-y)+' 240 '+(100-y)+'" stroke="currentColor" stroke-opacity=".56" stroke-width="2" fill="none"/>'+node(60,y,'play')+node(150,50,symbol,true)+node(240,100-y,'chat')+'</svg></div>'
+}
+let page='apps',filter=0
+const admin=()=>$('#role').selectedIndex===1
+function show(title,body){$('#heading').textContent=title;$('dialog p').textContent=body;$('dialog').showModal()}
+function menu(open){document.body.classList.toggle('opened',open);$('#menu').setAttribute('aria-expanded',String(open))}
+function go(key){
+ page=key;filter=0;$('input').value='';$('#state').selectedIndex=0;menu(false)
+ const nav=k=>'<button data-page="'+k+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k)+pages[k][0]+'</button>'
+ $('nav').innerHTML='<small>工作空间</small>'+nav('apps')+nav('book')+nav('bell')+(admin()?'<small>平台管理</small>'+nav('model')+nav('users'):'')
+ $('#account').textContent=admin()?'管理员':'林知远';$('.avatar').textContent=admin()?'管':'林'
+ const [name,action]=pages[key]
+ $('h1').textContent=$('#crumb').textContent=name
+ $('input').placeholder='搜索'+({apps:'应用',book:'知识库',users:'开发者',model:'模型',bell:'通知'})[key]
+ $('#action').style.display=action?'flex':'none';$('#action').innerHTML=icon('plus')+action
+ render()
+}
+function render(){
+ const [name,action,a,b,rows]=pages[page],state=$('#state').selectedIndex
+ const q=$('input').value.trim().toLowerCase()
+ $('#filters').innerHTML=['全部',a,b].map((v,i)=>'<button data-filter="'+i+'" aria-pressed="'+(filter===i)+'" class="'+(filter===i?'on':'')+'">'+v+'</button>').join('')
+ const list=rows.filter(r=>(!filter||r[2]===[a,b][filter-1])&&r.slice(0,2).join(' ').toLowerCase().includes(q))
+ const out=$('#content')
+ if(state||!list.length){
+ const [title,body,btn]=[['没有匹配的结果','试试其他关键词，或清除当前筛选。','清除筛选'],['正在加载…','正在获取'+name+'数据。','结束演示'],['暂无数据','这里会显示'+name+'中的记录。','查看示例'],['没有访问权限','当前账号无法查看此页面。','返回工作台'],['服务暂时不可用','已保留搜索条件，请稍后重试。','重新加载']][state]
+ out.innerHTML='<div class="empty">'+icon(state>2?'alert':'search')+'<h2>'+title+'</h2><p class="muted">'+body+'</p><button id="reset">'+btn+'</button></div>'
+ $('#reset').onclick=()=>{if(state===3)return go(admin()?'model':'apps');if(!state){filter=0;$('input').value=''}$('#state').selectedIndex=0;render()};return
+ }
+ out.innerHTML=list.map(r=>{
+ const [title,desc,status,time,symbol]=r,i=rows.indexOf(r)
+ const tag='<span class="tag '+(status==='即将停用'?'warn':status===a?'live':'')+'">'+status+'</span>'
+ if(page!=='apps')return '<div class="item">'+icon(page)+'<div><h3>'+title+'</h3><p>'+desc+'</p></div><div class="spacer"></div>'+tag+'<button class="link" data-detail="'+i+'">查看</button></div>'
+ return '<article>'+graph(i,symbol)+'<div class="copy"><div class="row"><h3>'+title+'</h3><div class="spacer"></div>'+tag+'</div><p>'+desc+'</p><div class="row foot"><small>'+time+'更新</small><div class="spacer"></div><button class="link" data-detail="'+i+'">进入应用 '+icon('arrow')+'</button></div></div></article>'
+ }).join('')
+}
+$('#menu').innerHTML=icon('menu');$('.bell').innerHTML=icon('bell');$('.search span').innerHTML=icon('search')
+$('#menu').onclick=()=>menu(!document.body.classList.contains('opened'))
+$('.bell').onclick=()=>go('bell')
+$('.identity').onclick=()=>show($('#account').textContent,'当前为'+$('#role').value+'。账号菜单预留退出登录入口。仅样稿支持在侧栏模拟切换角色。')
+$('#role').onchange=()=>go(admin()?'model':'apps')
+$('#state').onchange=()=>{menu(false);render()}
+$('input').oninput=render
+$('#action').onclick=()=>show(pages[page][1],'这里是当前页面的主要操作入口。表单将在分页面设计时确认，本样稿不会写入数据。')
+document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)})
+document.addEventListener('click',e=>{
+ const el=e.target.closest('button');if(!el)return
+ const d=el.dataset
+ if(d.page)go(d.page)
+ if(d.filter!==undefined){filter=Number(d.filter);render();$('#filters .on').focus()}
+ if(d.detail!==undefined){const r=pages[page][4][d.detail];show(r[0],r[1]+'\n\n'+(page==='apps'?'后续入口：编辑草稿、发布与日志。':'此处仅预览详情弹窗的层级与返回方式。'))}
+})
+go('apps')
+</script>
+</html>

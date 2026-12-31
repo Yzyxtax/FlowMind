@@ -130,14 +130,36 @@ class M5IT {
             assertEquals(3,knowledge.search(7,b,"q",5).size());
             assertThrows(Failure.class,()->api.upload(a,file));
             var migration=new MigrationWorker(knowledge,tx);
-            var request=new KnowledgeController.MigrationInput("2",true);
+            var request=new KnowledgeController.MigrationInput("2",true,null);
             when(accounts.current()).thenReturn(8L);
             assertThrows(Failure.class,()->api.migrate(a,request));
             assertTrue(((java.util.List<?>)api.notices().data()).isEmpty());
             when(accounts.current()).thenReturn(7L);
-            assertThrows(Failure.class,()->api.migrate(a,new KnowledgeController.MigrationInput("2",false)));
+            assertThrows(Failure.class,()->api.migrate(a,new KnowledgeController.MigrationInput("2",false,null)));
             when(models.resolve(ModelRegistry.Kind.EMBEDDING,1L)).thenThrow(new AssertionError("不应再访问旧供应商"));
-            api.migrate(a,request);
+            java.util.function.Supplier<KnowledgeController.Preview> preview=()->
+                    (KnowledgeController.Preview)api.preview(a,new KnowledgeController.PreviewInput("2")).data();
+            java.util.function.Supplier<KnowledgeController.MigrationInput> confirmed=()->
+                    new KnowledgeController.MigrationInput("2",true,preview.get().previewId());
+            int before=mockingDetails(gateway).getInvocations().size();
+            assertThrows(Failure.class,()->api.migrate(a,request));
+            assertEquals("费用未知",preview.get().fee());
+            db.update("update model_config set unit_price=0,currency='CNY',token_unit=1000 where id=2");
+            var free=preview.get();
+            assertEquals("CNY 0",free.fee());
+            db.update("update model_config set unit_price=1 where id=2");
+            assertThrows(Failure.class,()->api.migrate(a,new KnowledgeController.MigrationInput("2",true,free.previewId())));
+            var paid=preview.get();
+            assertEquals(0,new java.math.BigDecimal(paid.fee().substring(4)).compareTo(java.math.BigDecimal.valueOf(paid.tokens(),3)));
+            assertNull(paid.seconds());
+            db.update("update knowledge_chunk set content=content||'x' where kb_id=?",a);
+            assertThrows(Failure.class,()->api.migrate(a,new KnowledgeController.MigrationInput("2",true,paid.previewId())));
+            db.update("update knowledge_chunk set content=left(content,-1) where kb_id=?",a);
+            var expired=confirmed.get();
+            db.update("update migration_preview set expires_at=now() where kb_id=?",a);
+            assertThrows(Failure.class,()->api.migrate(a,expired));
+            assertEquals(before,mockingDetails(gateway).getInvocations().size());
+            api.migrate(a,confirmed.get());
             assertEquals(40905,assertThrows(Failure.class,()->knowledge.search(7,a,"q",5)).code);
             assertEquals(40905,assertThrows(Failure.class,()->api.upload(a,file)).code);
             assertThrows(Failure.class,()->api.delete(a));
@@ -146,11 +168,11 @@ class M5IT {
             assertTrue(((java.util.List<?>)api.list().data()).stream().anyMatch(o->((KnowledgeController.BaseView)o).progress()==100));
             migration.recover();
             assertEquals(0,db.queryForObject("select count(*) from knowledge_chunk where pending_embedding is not null",Integer.class));
-            api.migrate(a,request);
+            api.migrate(a,confirmed.get());
             doThrow(new Failure(50201,"模拟故障")).when(gateway).embed(eq(target),anyString());
             migration.poll();
             assertEquals(1,knowledge.binding(7,a));
-            api.migrate(a,request);
+            api.migrate(a,confirmed.get());
             doAnswer(call->{
                 db.update("update model_config set is_default=false,enabled=false where id=2");
                 return y;
@@ -158,12 +180,12 @@ class M5IT {
             migration.poll();
             assertEquals(1,knowledge.binding(7,a));
             db.update("update model_config set enabled=true,is_default=true where id=2");
-            api.migrate(a,request);
+            api.migrate(a,confirmed.get());
             var once=new java.util.concurrent.atomic.AtomicBoolean();
             doAnswer(call->{
                 if(once.compareAndSet(false,true)){
                     migration.recover();
-                    api.migrate(a,request);
+                    api.migrate(a,confirmed.get());
                 }
                 return y;
             }).when(gateway).embed(eq(target),anyString());
@@ -205,5 +227,13 @@ class M5IT {
             System.out.println("M5 pgvector 10000 x 1024, warmup 10, samples 100, P95 ms = "+durations[94]/1e6);
             assertTrue(durations[94]<=500_000_000L);
             assertEquals(1,db.queryForObject("select count(read_at) from user_notice",Integer.class));
+            db.update("insert into sys_user(id,username,password_hash,role) values(987,'other987','mock','DEVELOPER')");
+            db.update("insert into user_notice(recipient_id,event_key,body) values(987,'other','other')");
+            var firstRead=db.queryForObject("select read_at from user_notice where read_at is not null",java.sql.Timestamp.class);
+            api.readAll();
+            api.readAll();
+            assertEquals(0,db.queryForObject("select count(*) from user_notice where recipient_id=7 and read_at is null",Integer.class));
+            assertEquals(1,db.queryForObject("select count(*) from user_notice where recipient_id=987 and read_at is null",Integer.class));
+            assertEquals(firstRead,db.queryForObject("select read_at from user_notice where event_key='3/1/已停用/app/9'",java.sql.Timestamp.class));
     }
 }

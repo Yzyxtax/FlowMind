@@ -10,14 +10,15 @@ export type Item={
 export type Canvas={schemaVersion:string,viewport:{x:number,y:number,zoom:number},nodes:Item[],
   edges:{id:string,source:string,target:string,sourcePort:string,targetPort:string}[]}
 export const labels={start:'开始',knowledgeRetrieval:'知识检索',llm:'大语言模型',ifElse:'条件分支',httpRequest:'HTTP 请求',variableAggregator:'变量聚合',end:'结束'}
-const port=(position:string)=>({position,attrs:{circle:{r:6,magnet:true,stroke:'#087c77',fill:'white',strokeWidth:2}}})
+const port=(position:string)=>({position,attrs:{circle:{r:6,magnet:false,stroke:'#5148d9',fill:'white',strokeWidth:2}}})
 export function shape(item:Item){
   const items=item.type==='ifElse'?['input','true','false']:['input','output'].filter(p=>p==='input'?item.type!=='start':item.type!=='end')
   return {shape:'workflow-card',id:item.id,...item.position,data:item,
-    ports:{groups:{input:port('left'),output:port('right')},items:items.map(id=>({id,group:id==='input'?'input':'output'}))}}
+    ports:{groups:{input:port('left'),output:port('right')},items:items.map(id=>({id,group:id==='input'?'input':'output',attrs:{circle:{'data-flow-port':id,'data-source-id':item.id}}}))}}
 }
 export class CanvasAdapter {
-  constructor(private graph:Graph){}
+  private graph:Graph
+  constructor(graph:Graph){this.graph=graph}
   load(c:Canvas){
     if(c.schemaVersion!=='1.0'||c.nodes.some(n=>!Object.hasOwn(labels,n.type)||!n.config||!n.position))
       throw Error('画布格式或节点类型暂不支持')
@@ -36,8 +37,7 @@ export class CanvasAdapter {
         sourcePort:e.getSourcePortId()!,targetPort:e.getTargetPortId()!}))}
   }
 }
-export function upstream(c:Canvas,id:string,edgeId?:string){
-  const memo=new Map<string,Set<string>>()
+export function upstream(c:Canvas,id:string,edgeId?:string,memo=new Map<string,Set<string>>()){
   function scope(target:string):Set<string>{
     const cached=memo.get(target)
     if(cached)return cached
@@ -48,7 +48,7 @@ export function upstream(c:Canvas,id:string,edgeId?:string){
     return common
   }
   const seen=scope(id)
-  const fields={knowledgeRetrieval:['chunks','count'],llm:['text'],ifElse:['conditionResult'],httpRequest:['status','body'],variableAggregator:['merged'],end:[]}
+  const fields=outputs
   return c.nodes.filter(n=>seen.has(n.id)&&n.id!==id).flatMap(n=>
     (n.type==='start'?n.config.variables?.map(v=>v.name)??[]:fields[n.type]).map(key=>'{{'+n.id+'.'+key+'}}'))
 }
@@ -60,4 +60,141 @@ export function candidates(c:Canvas,node:Item,reset?:string){
 }
 export function validParams({temperature:t,maxTokens:m}:Item['config']){
   return (t===undefined||t>=0&&t<=2)&&(m===undefined||Number.isInteger(m)&&m>0&&m<=2147483647)
+}
+export const outputs={knowledgeRetrieval:['chunks','count'],llm:['text'],ifElse:['conditionResult'],httpRequest:['status','body'],variableAggregator:['merged'],end:[]}
+export const groups:{title:string,types:Item['type'][]}[]=[
+  {title:'输入与输出',types:['start','end']},
+  {title:'智能处理',types:['llm','knowledgeRetrieval']},
+  {title:'逻辑控制',types:['ifElse','variableAggregator']},
+  {title:'外部服务',types:['httpRequest']}
+]
+export const icons={start:'▷',end:'✓',llm:'✦',knowledgeRetrieval:'▤',httpRequest:'↗',ifElse:'⑂',variableAggregator:'⋈'}
+export const outlets=(type:Item['type'])=>type==='end'?[]:type==='ifElse'?['true','false']:['output']
+
+// Freeze the topology once per gesture. The original edge remains intact until a valid drop.
+export function connectionCheck(c:Canvas,source:string,port:string,replace?:string){
+  const edges=c.edges.filter(e=>e.id!==replace)
+  const types=new Map(c.nodes.map(n=>[n.id,n.type]))
+  const type=types.get(source)
+  const parents=new Map<string,string[]>()
+  for(const e of edges){
+    const list=parents.get(e.target)??[]
+    list.push(e.source)
+    parents.set(e.target,list)
+  }
+  const blocked=new Set([source])
+  for(const id of blocked)for(const parent of parents.get(id)??[])blocked.add(parent)
+  const occupied=edges.some(e=>e.source===source&&e.sourcePort===port)
+  return (target:string)=>{
+    if(!type||!outlets(type).includes(port))return '请从输出端口开始连线'
+    if(!types.has(target))return '请拖到目标节点正文或输入端口'
+    if(types.get(target)==='start')return '开始节点不能接收入边'
+    if(blocked.has(target))return '连线会形成环路'
+    if(occupied)return '该出口已有连线，选中原连线后可改接'
+    if(parents.has(target)&&types.get(target)!=='variableAggregator')return '仅变量聚合节点允许多条入边'
+    return ''
+  }
+}
+export function matchesType(value:unknown,type:string){
+  if(type==='array')return Array.isArray(value)
+  if(type==='object')return !!value&&typeof value==='object'&&!Array.isArray(value)
+  return typeof value===type&&(type!=='number'||Number.isFinite(value))
+}
+export type Issue={id:string,message:string}
+export function checkDraft(c:Canvas){
+  const issues:Issue[]=[]
+  const report=(id:string,message:string)=>issues.push({id,message})
+  for(const type of ['start','end'] as const){
+    const list=c.nodes.filter(n=>n.type===type)
+    if(list.length!==1)report(list[1]?.id??'', '需要且只能有一个'+labels[type]+'节点')
+  }
+  const reachable=new Set(c.nodes.filter(n=>n.type==='start').map(n=>n.id))
+  const ending=new Set(c.nodes.filter(n=>n.type==='end').map(n=>n.id))
+  for(const id of reachable)for(const e of c.edges)if(e.source===id)reachable.add(e.target)
+  for(const id of ending)for(const e of c.edges)if(e.target===id)ending.add(e.source)
+  // Scope depends on the whole graph. Keep this cache local to one validation pass.
+  // Per-edge aggregate lookups intentionally use a separate scope.
+  const scopes=new Map<string,Set<string>>()
+  const ids=new Set(c.nodes.map(n=>n.id))
+  for(const e of c.edges){
+    if(!ids.has(e.source)||!ids.has(e.target)||e.targetPort!=='input')report(e.id,'无效的端点或输入端口')
+  }
+  for(const {id,type,config:k} of c.nodes){
+    const fail=(s:string)=>report(id,s)
+    const ins=c.edges.filter(e=>e.target===id),outs=c.edges.filter(e=>e.source===id)
+    if(!reachable.has(id)||!ending.has(id))fail('节点不在开始到结束的路径上')
+    if(type==='variableAggregator'?ins.length<2:ins.length!==(type==='start'?0:1))fail(type==='variableAggregator'?'聚合至少需要两条入边':'请检查输入连线数量')
+    const expected=outlets(type)
+    if(outs.length!==expected.length||expected.some(p=>outs.filter(e=>e.sourcePort===p).length!==1))fail(type==='ifElse'?'真、假出口须分别连接一次':'请检查输出端口与连线')
+    const refs=upstream(c,id,undefined,scopes)
+    function operandType(value:unknown){
+      if(typeof value!=='string')return typeof value
+      const ref=value.match(/^\{\{(\w+)\.(\w+)}}$/)
+      if(!ref)return value.includes('{{')?'any':'string'
+      const n=c.nodes.find(n=>n.id===ref[1])
+      if(n?.type==='start')return n.config.variables?.find(v=>v.name===ref[2])?.type??'any'
+      const kinds:Record<string,string>={text:'string',conditionResult:'boolean',count:'number',status:'number',chunks:'array'}
+      return kinds[ref[2]]??'any'
+    }
+    function validate(value:unknown,field:string,allowed=refs,whole=false){
+      if(typeof value!=='string'){
+        if(value&&typeof value==='object')Object.values(value).forEach(v=>validate(v,field,allowed))
+        return
+      }
+      const pattern=/\{\{([A-Za-z_]\w*\.[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*|\[\d{1,9}\])*}}/g
+      const matches=[...value.matchAll(pattern)]
+      if(whole&&(matches.length!==1||matches[0][0]!==value)||/\{\{|}}/.test(value.replace(pattern,'')))fail(field+'的引用格式不正确')
+      for(const m of matches)if(!allowed.includes('{{'+m[1]+'}}'))fail(field+'引用不可用 '+m[0])
+    }
+    switch(type){
+      case 'start':{
+        const names=new Set<string>()
+        for(const v of k.variables??[]){
+          if(!/^[A-Za-z_]\w*$/.test(v.name)||names.has(v.name))fail('变量名无效或重复 '+v.name)
+          if(v.defaultValue!==undefined&&!matchesType(v.defaultValue,v.type))fail('默认值类型错误 '+v.name)
+          names.add(v.name)
+        }
+        break
+      }
+      case 'llm':
+        if(!k.modelId||!k.prompt?.trim()||!validParams(k))fail('请检查模型、提示词及生成参数')
+        validate(k.prompt,'提示词');validate(k.systemPrompt,'系统提示词')
+        break
+      case 'knowledgeRetrieval':
+        if(!k.kbId||!String(k.query??'').trim()||!Number.isInteger(k.topK??5)||(k.topK??5)<1)fail('请检查知识库、问题和召回数量')
+        validate(k.query,'问题');break
+      case 'end':
+        if(!k.output?.trim())fail('请填写输出模板')
+        validate(k.output,'输出模板');break
+      case 'ifElse':{
+        const types=[operandType(k.left),operandType(k.right)].filter(t=>t!=='any')
+        if(types.includes('array')||types.includes('object')||new Set(types).size>1||
+          (!['eq','ne'].includes(k.operator??'')&&types.some(t=>t!=='number')))fail('条件两侧类型须一致，大小比较仅支持数字')
+        if(!['eq','ne','gt','gte','lt','lte'].includes(k.operator??'')||k.left==null||k.right==null)fail('请检查条件与运算符')
+        validate(k.left,'左值');validate(k.right,'右值');break
+      }
+      case 'variableAggregator':
+        for(const edge of ins){
+          const binding=k.candidates?.find(v=>v.edgeId===edge.id)
+          validate(binding?.value??'','来自 '+edge.source,upstream(c,id,edge.id),true)
+        }
+        break
+      case 'httpRequest':
+        try{
+          const url=new URL(k.url??'')
+          if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)fail('请使用不带凭据、查询串或片段的 HTTPS 地址')
+        }catch{fail('请填写有效 HTTPS 地址')}
+        validate(k.query,'查询参数');validate(k.body,'请求体');break
+    }
+  }
+  const degree=new Map(c.nodes.map(n=>[n.id,0]))
+  for(const e of c.edges)degree.set(e.target,(degree.get(e.target)??0)+1)
+  const queue=[...degree.keys()].filter(id=>!degree.get(id))
+  for(const id of queue)for(const e of c.edges)if(e.source===id){
+    const left=degree.get(e.target)!-1
+    degree.set(e.target,left)
+    if(!left)queue.push(e.target)
+  }
+  for(const [id,count] of degree)if(count>0)report(id,'存在环路或依赖环路')
+  return issues
 }

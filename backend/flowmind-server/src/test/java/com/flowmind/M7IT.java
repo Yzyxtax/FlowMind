@@ -280,4 +280,81 @@ class M7IT {
         assertEquals("hi",request(ask(key,"blocking","hi"),200).at("/data/answer").asText());
         assertEquals(1,request(get(path+"/releases"),200).at("/data/active").asInt());
     }
+    @Test void m95ConsoleQuotaIsStableAcrossPermits(@Autowired org.springframework.data.redis.core.StringRedisTemplate redis) throws Exception {
+        publish(0,200);
+        String counter="flowmind:console:"+id+":"+id;
+        redis.opsForValue().set(counter,"60",java.time.Duration.ofMinutes(1));
+        try {
+            for(String mode:List.of("blocking","streaming"))
+                request(body(path+"/call-test",Map.of("expectedReleaseVersion",1,"inputs",Map.of("q","hello"),"responseMode",mode)),429);
+            assertEquals("62",redis.opsForValue().get(counter));
+            verifyNoInteractions(gateway);
+            assertEquals(0,db.queryForObject("select count(*) from workflow_run where app_id=?",Integer.class,id));
+        } finally { redis.delete(counter); }
+    }
+
+    @Test void m95ConsoleUsesOnlyLiveSnapshotAndPublicEvents() throws Exception {
+        String url=path+"/call-test";
+        var payload=Map.of("expectedReleaseVersion",1,"inputs",Map.of("q","hello"),"responseMode","blocking");
+        request(get(url),409);
+        request(body(url,payload),409);
+        publish(0,200);
+        assertEquals("q",request(get(url),200).at("/data/variables/0/name").asText());
+        request(body(url,Map.of("expectedReleaseVersion",2,"inputs",Map.of("q","hello"),"responseMode","blocking")),409);
+        request(body(url,Map.of("expectedReleaseVersion",1,"inputs",Map.of(),"responseMode","blocking")),400);
+        doReturn(id+1).when(accounts).current();
+        request(get(url),403);
+        request(body(url,payload),403);
+        doReturn(id).when(accounts).current();
+        verifyNoInteractions(gateway);
+        db.update("update app_canvas set canvas_json=jsonb_set(canvas_json,'{nodes,1,config,prompt}',to_jsonb('draft'::text)),canvas_version=1 where app_id=?",id);
+        var response=request(body(url,payload),200);
+        assertEquals("hello",response.at("/data/answer").asText());
+        assertFalse(response.toString().contains("apiKey"));
+        assertEquals(1,db.queryForObject("""
+            select count(*) from workflow_run where trace_id=? and run_type='CONSOLE'
+            and release_version=1 and operator_id=? and api_key_id is null and canvas_version is null
+            """,Integer.class,response.get("traceId").asText(),id));
+        var async=mvc.perform(body(url,Map.of("expectedReleaseVersion",1,"inputs",Map.of("q","hello"),"responseMode","streaming"))).andReturn();
+        async.getAsyncResult(10000);
+        String events=mvc.perform(asyncDispatch(async)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertFalse(events.contains("nodeId")||events.contains("nodeFinished"));
+        assertEquals(1,events.split("event:workflowFinished",-1).length-1);
+        assertTrue(events.contains("hello"));
+        publish(1,200);
+        request(body(url,payload),409);
+        verify(gateway,times(2)).stream(eq(endpoint),anyString(),isNull(),isNull(),isNull(),any());
+    }
+
+    @Test void m95ReplacementIsAtomicPerAppAndDoesNotPublish() throws Exception {
+        publish(0,200);
+        long target=IdWorker.getId(),other=IdWorker.getId();
+        db.update("insert into app(id,owner_id,name) values(?,?,'second')",other,id);
+        db.update("insert into app_canvas(id,app_id,canvas_json) values(?,?,?::jsonb)",other,other,draft.toString());
+        db.update("""
+            insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,timeout_ms,created_by)
+            values(?,?,'CHAT','test','https://mock.invalid','unused','test',5000,?)
+            """,target,"target"+target,id);
+        db.update("update model_config set disable_at=now()+interval '1 day' where id=?",id);
+        String base="/api/v1/apps/model-replacements/";
+        var preview=request(body(base+"preview",Map.of("appIds",List.of())),200).path("data");
+        assertEquals(2,preview.size());
+        assertEquals("m",preview.at("/0/nodes/0/nodeId").asText());
+        var batch=new HashMap<String,Object>();
+        batch.put("sourceId",""+id);
+        batch.put("targetId",""+target);
+        batch.put("applications",List.of(Map.of("appId",""+id,"canvasVersion",0,"nodeIds",List.of("m","missing"))));
+        assertFalse(request(body(base+"apply",batch),200).at("/data/0/success").asBoolean());
+        db.update("update app_canvas set canvas_version=1 where app_id=?",other);
+        batch.put("applications",List.of(Map.of("appId",""+id,"canvasVersion",0,"nodeIds",List.of("m")),
+            Map.of("appId",""+other,"canvasVersion",0,"nodeIds",List.of("m"))));
+        var result=request(body(base+"apply",batch),200);
+        assertTrue(result.at("/data/0/success").asBoolean(),result.toString());
+        assertFalse(result.at("/data/1/success").asBoolean());
+        assertEquals(draft,mapper.readTree(db.queryForObject("select canvas_json::text from app_release where app_id=?",String.class,id)));
+        assertEquals(draft,mapper.readTree(db.queryForObject("select canvas_json::text from app_canvas where app_id=?",String.class,other)));
+        ((ObjectNode)draft.at("/nodes/1/config")).put("modelId",""+target);
+        assertEquals(draft,mapper.readTree(db.queryForObject("select canvas_json::text from app_canvas where app_id=?",String.class,id)));
+        verifyNoInteractions(gateway);
+    }
 }

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowMind · M9-3 开发者工作台</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#19243a;--muted:#647187;--line:#e2e7ef;--brand:#5148d9;--tint:#eeedff}
+body{margin:0;background:#f7f8fc;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 13px;min-width:0}
+button,select{cursor:pointer}button,.row,header,.brand,.item,.identity{display:flex;align-items:center;gap:10px}
+button:hover{background:#f3f4fa}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #948cf8;outline-offset:2px}
+svg{width:19px;height:19px;flex:none;vertical-align:middle}small,.muted{color:var(--muted)}small{font-size:12px}
+aside{position:fixed;inset:0 auto 0 0;width:222px;background:white;border-right:1px solid var(--line);padding:0 15px;display:flex;flex-direction:column;overflow:auto;z-index:2}
+.brand{height:78px;flex:none;padding:0 10px;font-size:22px;font-weight:700;letter-spacing:-.7px}
+.brand svg{width:34px;height:34px}
+nav small,.tools small{display:block;margin:24px 12px 9px;letter-spacing:1px}
+nav button{width:100%;border:0;color:#526078;padding:11px 14px;margin-bottom:4px;gap:13px}
+nav button[aria-current]{color:var(--brand);background:var(--tint);font-weight:600}
+.tools{margin-top:auto;padding:14px 6px 20px}
+.tools section{border-top:1px dashed #d5dbe7;padding:0 6px}
+.tools select{display:block;width:100%;padding:6px 8px;margin-top:7px;font-size:13px;background:#fafbfe}
+.tools small{margin:16px 0 10px}
+main{margin-left:222px}
+header{height:68px;background:white;border-bottom:1px solid var(--line);padding:0 3.4%;gap:16px}
+header button,.flat{border:0;background:transparent;padding:7px}
+.spacer{flex:1}.avatar{display:grid;place-items:center;border-radius:50%;background:#dfebff;color:#2856a1;width:33px;height:33px;font-weight:600}
+.bell{position:relative}.bell:after{position:absolute;content:"";width:7px;height:7px;border-radius:100%;background:#ec6353;top:6px;right:7px;border:2px solid white}
+.wrap{max-width:1460px;margin:auto;padding:32px 3.4%}
+h1,h2,h3,p{margin:0}h1{font-size:24px}h2{font-size:18px}h3{font-size:16px}
+.primary,.primary:hover{background:var(--brand);color:white;border-color:transparent;box-shadow:0 2px 4px #4732ad20}
+.primary:hover{background:#4038bc}
+.tabs{margin:22px 0;flex-wrap:wrap;gap:5px}
+.tabs button{border:none;background:transparent;color:var(--muted);padding:6px 12px}
+.tabs .on{background:#e8e7fc;color:#4941bb;font-weight:600}
+.search{display:flex;align-items:center;gap:8px;background:white;border:1px solid var(--line);border-radius:8px;color:var(--muted);padding:0 10px}
+.search input{border:none;width:175px;padding:7px 0;color:var(--ink)}
+#content{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(294px,100%),1fr));gap:20px}
+article,.empty,.item{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 5px #28376304;min-width:0}
+article{overflow:hidden;transition:box-shadow .2s}
+article:hover{box-shadow:0 5px 18px #2535630e;border-color:#cdd2e2}
+.graph{height:112px;background-color:var(--wash);background-image:radial-gradient(#52659224 .85px,transparent 1px);background-size:13px 13px;display:grid;place-items:center;position:relative}
+.graph>svg{width:100%;height:100px;color:var(--accent)}
+.copy{padding:17px 19px 13px}.copy p{margin:6px 0 17px;font-size:13px;color:var(--muted);min-height:42px}
+.tag{font-size:12px;border-radius:5px;background:#f1f3f8;color:#556279;padding:2px 8px;white-space:nowrap}
+.live{background:#e5f8f1;color:#0d7555}.warn{background:#fff2d9;color:#975409}
+.foot{border-top:1px solid #eef0f6;padding-top:11px}
+.link{color:var(--brand);font-weight:500;border:none;padding:4px;background:transparent;font-size:13px}
+.item,.empty{grid-column:1/-1}.item{padding:20px;gap:15px}.item>svg{width:24px;height:24px;color:var(--brand)}.item p{font-size:13px;color:var(--muted)}
+.empty{text-align:center;padding:75px 20px}.empty svg{width:38px;height:38px;color:var(--brand);margin-bottom:12px}.empty button{margin:18px auto 0}
+dialog{border:0;border-radius:16px;padding:26px;width:min(430px,92vw);color:var(--ink);box-shadow:0 20px 70px #20325830}
+dialog::backdrop{background:#15233d52}dialog p{margin:18px 0;color:#536078;white-space:pre-line}
+#menu{display:none}
+@media(max-width:950px){aside{display:none}.opened aside{display:flex;box-shadow:0 0 0 100vw #1c254443}main{margin:0}#menu{display:flex}.wrap{padding:22px}.opened #menu{position:fixed;left:228px;z-index:3;background:white}}
+@media(max-width:600px){header{gap:6px}.identity span:last-child,.crumb{display:none}.wrap{padding:18px 14px}.search{width:100%;margin-top:9px}.search input{flex:1}.item{flex-wrap:wrap}.tabs button{padding:6px 9px}h1{font-size:21px}}
+.row{flex-wrap:wrap}article,.line,details,.end{margin-top:16px}.line{padding:16px 0 4px;border-top:1px solid var(--line)}.end{justify-content:flex-end}.note,.metrics{margin:18px 0;padding:16px;border-radius:10px;background:#f1f2fe;color:#48469b}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:14px;background:#f7f8fc;color:var(--ink)}.risk,#err{color:#ae5608;font-size:13px;margin:10px 0}summary{cursor:pointer;color:var(--brand)}progress{width:100%;accent-color:var(--brand)}.copy{padding:21px}.copy p{min-height:0}select{max-width:100%}#content article{margin:0}button:disabled{opacity:.45;cursor:default}h1{margin:10px 0}
+</style><aside>
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#5148d9"/><path d="M9 26V14a5 5 0 015-5h12M9 24l7-7h9" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/><circle cx="25" cy="24.5" r="3.5" fill="#b9f2df"/></svg>FlowMind</div>
+<nav></nav><div class="tools"><section><small>离线评审 · M9-3</small>
+<select id="scenario" aria-label="演示场景" onchange="resetDemo()"><option>正常迁移</option><option>首次迁移失败</option><option>确认时调价</option><option>同数量切片替换</option><option>预览过期</option><option>检索无结果</option><option>上传失败</option></select>
+<p style="margin:14px 0" id="counts"></p><button onclick="resetDemo()">重置样稿</button></section></div></aside>
+<main><header><button id="menu" onclick="document.body.classList.toggle('opened')">☰</button><span id="crumb"></span><span class="spacer"></span><button class="bell" onclick="go(2)">通知</button><span class="avatar">林</span>林知远</header><div class="wrap" id="view"></div></main>
+<dialog id="modal"><div id="inside"></div><button onclick="modal.close()">关闭</button></dialog>
+<script>
+const paths={
+apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+bell:'M5 10a7 7 0 0114 0v4l2 3H3l2-3z M10 20q2 2 4 0',
+model:'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+users:'M14 21v-2a6 6 0 00-12 0v2 M12 7a4 4 0 11-8 0 4 4 0 018 0 M16 4q6 3 0 7 M17 14q5 2 5 7',
+search:'M17 10a7 7 0 11-14 0 7 7 0 0114 0 M15 15l6 6',
+plus:'M12 4v16 M4 12h16',menu:'M3 5h18 M3 12h18 M3 19h18',
+flow:'M3 6h6v6H3z M15 12h6v6h-6z M9 9h3v6h3',
+arrow:'M4 12h15 M13 6l6 6-6 6',alert:'M12 3L2 21h20z M12 10v4 M12 17v.3',
+play:'M7 4l12 8-12 8z',chat:'M3 4h18v13H9l-6 4z M8 9h8 M8 13h4'}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>'
+const pages={
+apps:['我的应用','创建应用','已发布','草稿',[
+['企业制度问答','检索员工手册与制度文件，回答休假、报销等常见问题。','已发布','12 分钟前','book'],
+['订单查询助手','按订单编号查询物流动态，并根据订单状态生成回复。','已发布','1 小时前','flow'],
+['会议纪要整理','从会议记录中提取主要结论、待办事项和负责人。','草稿','3 小时前','model'],
+['产品使用指南','结合产品文档，为用户提供分步骤的操作指引。','已发布','昨天','book'],
+['客服工单分流','识别问题类别，将售后咨询与技术问题分别处理。','草稿','昨天','flow'],
+['多语言文案助手','根据产品信息生成不同语言的商品介绍。','草稿','3 天前','chat']]],
+book:['知识库','创建知识库','可用','处理中',[['员工手册','28 份文档 · 116 个切片','可用'],['产品文档','12 份文档 · 已处理 9 份','处理中']]],
+bell:['站内通知','', '未读','已读',[['向量模型即将停用','员工手册仍在使用该模型，请在截止前核对迁移范围。','未读'],['文档处理完成','产品说明书现已可以检索。','已读']]],
+model:['模型管理','新增配置','已启用','即将停用',[['通用向量模型','向量模型 · 影响 3 个知识库 · 剩余 7 天','即将停用'],['通用对话模型','聊天模型 · 默认配置','已启用']]],
+users:['开发者管理','创建开发者','已启用','已停用',[['林知远','开发者 · 最近登录于今天','已启用'],['周清','开发者 · 最近登录于昨天','已启用']]]}
+const colors=[['#eeefff','#6456cd'],['#e5f6f2','#128978'],['#fff2e5','#ca732d'],['#e8f3ff','#3679c6'],['#f9eaf5','#b45499'],['#efedfd','#7556bb']]
+function graph(i,symbol){
+ const [wash,accent]=colors[i]
+ const node=(x,y,key,main=false)=>'<g transform="translate('+x+' '+y+')"><rect x="-20" y="-19" width="40" height="40" rx="11" fill="#233267" opacity=".07"/><rect x="-20" y="-21" width="40" height="40" rx="11" fill="'+(main?accent:'white')+'" stroke="'+accent+'" stroke-opacity=".22"/><g transform="translate(-11 -12) scale(.92)" fill="none" stroke="'+(main?'white':accent)+'" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[key]+'"/></g></g>'
+ const y=i%2?67:34
+ return '<div aria-hidden="true" class="graph" style="--wash:'+wash+';--accent:'+accent+'"><svg viewBox="0 0 300 100"><path d="M60 '+y+' C120 '+y+' 90 50 150 50 S185 '+(100-y)+' 240 '+(100-y)+'" stroke="currentColor" stroke-opacity=".56" stroke-width="2" fill="none"/>'+node(60,y,'play')+node(150,50,symbol,true)+node(240,100-y,'chat')+'</svg></div>'
+}
+const btn=(s,a,c='')=>`<button class="${c}" onclick="${a}">${s}</button>`,tag=(s,c='')=>`<span class="tag ${c}">${s}</span>`,row=(s,t='')=>`<div class="row">${s}<span class="spacer"></span>${t}</div>`,box=s=>'<article class="copy">'+s+'</article>',note=s=>'<div class="note">'+s+'</div>'
+function show(s){inside.innerHTML=s;modal.showModal()}
+function info(s){show('<h2>'+s+'</h2><p>沿用现有页面，本样稿仅演示入口。</p>')}
+let page=0,tab=0,k=-1,filter=0,libs,calls,changed,failed,timer,token=0
+const targets=['云川 · Embed Pro','青禾 · Embed Free','星海 · Embed S']
+function resetDemo(){
+clearInterval(timer); token++;calls=0;changed=failed=false
+libs=['员工手册','产品文档','售后服务规范'].map((name,i)=>({name,model:'Atlas Embed 01',status:['即将停用','正常','已锁定'][i],docs:i===1?['快速入门.md','产品说明.pdf']:i?['售后服务规范.pdf']:['休假制度.pdf','报销指南.docx','入职须知.md','旧版附件.pdf'],bad:!i,busy:i===1,target:-1,progress:0}))
+go(1,0,[5,6].includes(scenario.selectedIndex)?6-scenario.selectedIndex:2)
+}
+function go(p,i=-1,t=0){page=p;k=i;tab=t;filter=0;document.body.classList.remove('opened');render()}
+function render(){
+counts.innerHTML='模拟迁移请求　<b>'+calls+'</b> 次'
+const labels=['我的应用','知识库','站内通知']
+document.querySelector('nav').innerHTML='<small>开发工作台</small>'+labels.map((s,i)=>`<button ${page===i?'aria-current="page"':''} onclick="go(${i})">${icon(['apps','book','bell'][i])}${s}</button>`).join('')
+crumb.textContent='工作台　/　'+labels[page]
+let b=libs[k]
+view.innerHTML=page===0?apps():page===2?'<h1>站内通知</h1>'+note(row('员工手册的向量模型即将停用',btn('查看迁移预估','go(1,0,2)','link'))):!b?list():btn('← 知识库','go(1)','link')+row('<h1>'+b.name+'</h1>'+statusTag(b),btn('编辑资料',"info('编辑资料')"))+'<div class="muted">'+b.model+'</div>'+ (b.status==='已锁定'?note('原模型已停用。可查看、删除或手动迁移，检索和新增向量已暂停。'):'')+tabs(['文档管理','检索测试','模型迁移'],tab,'go(1,k,')+(tab===0?docs(b):tab===1?searchBox(b):migration(b))
+}
+function tabs(arr,v,start){return '<div class="row tabs">'+arr.map((s,i)=>btn(s,start+i+')',i===v?'on':'')).join('')+'</div>'}
+function setFilter(i){filter=i;render()}
+function apps(){return row('<h1>我的应用</h1>',btn('批量修复',"info('批量修复 · M9-5 开放')")+btn('＋ 创建应用',"info('创建应用')",'primary'))+tabs(['全部','已发布','未发布','线上受影响'],filter,'setFilter(')+'<div id="content">'+pages.apps[4].map(([n,d,s,,sym],i)=>{
+let live=s==='已发布'
+return [true,live,!live,i===0][filter]?`<article>${graph(i,sym)}<div class="copy">${row('<h3>'+n+'</h3>',btn('···',"info('编辑或删除应用')",'flat'))}<p>${d}</p>${row('草稿 v'+(9-i),tag(live?'生效 v'+(5-i):'未发布',live?'live':''))}<div class="risk">${i===0?'仅线上版本受影响，需重新发布':'　'}</div>${row(btn('编辑草稿',"info('打开编排画布')",'link'),btn('发布与日志',"info('发布与日志')",'link'))}</div></article>`:''}).join('')+'</div>'}
+function statusTag(b){return tag(b.status+(b.status==='即将停用'?' · 2027-01-15 18:00':''),b.status==='正常'?'live':'warn')}
+function list(){return row('<h1>知识库</h1>',btn('＋ 创建知识库',"info('创建知识库')",'primary'))+tabs(['全部','即将停用','已锁定'],filter,'setFilter(')+ (libs.map((b,i)=>filter&&b.status!==['','即将停用','已锁定'][filter]?'':box(row(icon('book')+'<h3>'+b.name+'</h3>'+statusTag(b),btn('管理文档','go(1,'+i+')','link')+btn('模型迁移','go(1,'+i+',2)','link'))+b.model+'　·　'+b.docs.length+' 份文档')).join('')||note('没有符合条件的知识库。'))}
+function blocked(b){return ['已锁定','迁移中'].includes(b.status)}
+function docs(b){return box(row('<h2>文档 · '+b.docs.length+'</h2>',blocked(b)?'暂停上传':btn('＋ 模拟上传','upload()','primary'))+'<p>PDF、DOCX、TXT、MD　·　单文件不超过 50 MB</p><div id="err"></div>'+b.docs.map((d,i)=>'<div class="line">'+row(d,b.bad&&i===3?tag('解析失败 · 文件损坏','warn')+(blocked(b)?'':btn('重试','processDoc(3)','link')):b.busy&&i===b.docs.length-1?tag('向量化中','warn')+btn('模拟完成','libs[k].busy=false;render()','link'):b.step&&i===b.index?tag(b.step):tag('已就绪','live'))+'</div>').join(''))}
+function upload(){let b=libs[k];if(b.busy||b.step)return err.textContent='请先完成当前演示任务';if(scenario.selectedIndex===6)return err.textContent='上传失败，请检查网络后重试。';processDoc(b.docs.push('补充说明.txt')-1)}
+function processDoc(i){let b=libs[k];if(b.step||b.busy)return;b.index=i;if(i===3)b.bad=false;let seq=['排队中','解析中','切片中','向量化中'],v=token;function tick(){if(v!==token)return;b.step=seq.shift();if(b===libs[k]&&tab!==1)render();if(b.step)setTimeout(tick,750)}tick()}
+function searchBox(b){return blocked(b)?note('检索已暂停，请在迁移完成后重试。'):box('<h2>检索测试</h2><p>查看与问题最相关的文档片段。</p><form class="row" oninput="hits.innerHTML=\'\'" onsubmit="event.preventDefault();retrieve()"><input required id="q" style="flex:1" value="'+['年假如何申请？','如何安装？','如何退货？'][k]+'">召回数量<input id="topN" type="number" min="1" required value="5" style="width:76px"><button class="primary">开始检索</button></form><div id="hits"></div>')}
+function retrieve(){let b=libs[k];hits.innerHTML=scenario.selectedIndex===5||!q.value.trim()?note('未召回相关片段，请更换问题。'):b.docs.slice(0,Math.min(+topN.value,k?1:2)).map((d,i)=>'<details class="line"><summary>'+d+'　'+tag('相似度 '+(i?'0.817':'0.943'),'live')+'　'+['年假申请','安装步骤','退货流程'][k]+'</summary>文档 ID · '+(101+k*10+i)+'<p>'+[i?'新员工可在考勤页面查看年假余额。':'请提前三个工作日在考勤系统提交申请，由直属主管审批。','下载安装程序后按向导完成配置。','收到商品七日内可在订单页申请退货。'][k]+'</p></details>').join('')}
+function migration(b){
+if(b.status==='迁移中')return box('<h2>正在迁移至 '+targets[b.target]+'</h2><progress max="100" value="'+b.progress+'"></progress>'+b.progress+'% · 检索及文档变更已暂停')
+if(b.done)return box('<h2>迁移成功 · 已恢复检索</h2>'+note(b.model+'　·　'+b.n+' 个切片全部完成')+'<p>预计费用 '+b.fee+'　实际用量与费用：服务商未返回<br>预计耗时 '+b.time+'　实际耗时 42 秒（模拟）</p>'+row(btn('核对检索来源','go(1,k,1)','primary'),btn('再次迁移','libs[k].done=false;libs[k].target=-1;render()')))
+if(b.busy||b.step)return note(row('文档仍在处理中，完成后可预览。',btn('查看进度','go(1,k,0)')))
+return (b.error?note('迁移失败 · 目标服务超时。原绑定和向量已保留，重试前请重新核对。'):'')+box(row('<h2>选择目标向量模型</h2>',tag('预览不会外发文本','live'))+'<p>仅列出其他正常启用的向量模型。</p><select id="dest" onchange="chooseTarget(this.value)"><option value="-1">请选择目标模型</option>'+targets.map((s,i)=>s===b.model?'':'<option value="'+i+'" '+(b.target===i?'selected':'')+'>'+s+'　'+['按量计价','免费','未配置价格'][i]+'</option>').join('')+'</select><div id="preview">'+(b.target>=0?estimate(b):'')+'</div>')}
+function chooseTarget(i){let b=libs[k];b.target=+i;preview.innerHTML=i<0?'':estimate(b)}
+function estimate(b){
+let i=b.target,n=(b.docs.length-(b.bad?1:0))*40,t=n*400,unit=changed&&scenario.selectedIndex===2?3:2
+b.n=n;b.fee=i===2?'费用未知':'CNY '+(i?0:t*unit/1000000).toFixed(3);b.time=i?'未知':Math.ceil(n/4)+' 秒'
+return '<div class="line">接收方　<b>'+targets[i]+'</b>　·　发送 '+n/40+' 份就绪文档的切片正文，不发送原文件'+(b.bad?'，排除 1 份失败文档':'')+'</div><div class="metrics">'+['切片数|'+n,'估算 Token|'+t.toLocaleString(),'预计费用|'+b.fee,'预计耗时|'+b.time].map(s=>'<div><small>'+s.replace('|','</small><h2>')+'</h2></div>').join('')+'</div><details><summary>查看估算依据与误差</summary>本地近似：每片 360 个汉字和 160 个其他字符，按 360 + 160 ÷ 4 估算。分词差异会影响实际用量。<br>'+(i===2?'未配置单价':t+' ÷ 1,000,000 × '+(i?0:unit)+' CNY（每百万 Token）')+'，仅供参考。<br>'+(i?'此配置暂无历史吞吐数据。':'近期同配置中位吞吐为 4 片/秒，耗时不含排队。')+'</details>'+note('迁移期间暂停检索与文档变更。切换模型可能改变召回效果。')+'<label><input type="checkbox" onchange="startBtn.disabled=!this.checked"> 我确认向上述服务商发送切片正文，了解可能产生费用及召回变化。</label><div class="row end">'+btn('取消','chooseTarget(-1);dest.value=-1')+'<button id="startBtn" class="primary" disabled onclick="beginMigration()">'+(b.error?'确认重试':'确认并开始迁移')+'</button></div>'}
+function beginMigration(){
+let b=libs[k],s=scenario.selectedIndex
+if(!changed&&((s===2&&b.target===0)||s===3||s===4)){changed=true;preview.innerHTML=note(['','','单价已变更','切片内容已替换，数量不变','预览已过期'][s]+'，未启动迁移。请重新核对。')+estimate(b);return}
+let old=b.status;b.status='迁移中';b.progress=0;b.error=false;render()
+timer=setInterval(()=>{calls++;b.progress=Math.min(100,Math.round(callsForBatch()*32/b.n*100))
+if(s===1&&!failed||b.progress===100){clearInterval(timer);b.batch=0;if(s===1&&!failed){failed=b.error=true;b.status=old}else{b.status='正常';b.done=true;b.model=targets[b.target]}}
+counts.textContent='模拟迁移请求　'+calls+' 次';if(b===libs[k]||page===1&&k===-1)render()},850)
+function callsForBatch(){return b.batch=(b.batch||0)+1}}
+resetDemo();go(0)
+</script>
