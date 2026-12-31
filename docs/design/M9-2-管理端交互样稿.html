@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowMind · M9-2 管理端与模型治理</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#19243a;--muted:#647187;--line:#e2e7ef;--brand:#5148d9;--tint:#eeedff}
+body{margin:0;background:#f7f8fc;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 13px;min-width:0}
+button,select{cursor:pointer}button,.row,header,.brand,.item,.identity{display:flex;align-items:center;gap:10px}
+button:hover{background:#f3f4fa}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #948cf8;outline-offset:2px}
+svg{width:19px;height:19px;flex:none;vertical-align:middle}small,.muted{color:var(--muted)}small{font-size:12px}
+aside{position:fixed;inset:0 auto 0 0;width:222px;background:white;border-right:1px solid var(--line);padding:0 15px;display:flex;flex-direction:column;overflow:auto;z-index:2}
+.brand{height:78px;flex:none;padding:0 10px;font-size:22px;font-weight:700;letter-spacing:-.7px}
+.brand svg{width:34px;height:34px}
+nav small,.tools small{display:block;margin:24px 12px 9px;letter-spacing:1px}
+nav button{width:100%;border:0;color:#526078;padding:11px 14px;margin-bottom:4px;gap:13px}
+nav button[aria-current]{color:var(--brand);background:var(--tint);font-weight:600}
+.tools{margin-top:auto;padding:14px 6px 20px}
+.tools section{border-top:1px dashed #d5dbe7;padding:0 6px}
+.tools select{display:block;width:100%;padding:6px 8px;margin-top:7px;font-size:13px;background:#fafbfe}
+.tools small{margin:16px 0 10px}
+main{margin-left:222px}
+header{height:68px;background:white;border-bottom:1px solid var(--line);padding:0 3.4%;gap:16px}
+header button,.flat{border:0;background:transparent;padding:7px}
+.spacer{flex:1}.avatar{display:grid;place-items:center;border-radius:50%;background:#dfebff;color:#2856a1;width:33px;height:33px;font-weight:600}
+.bell{position:relative}.bell:after{position:absolute;content:"";width:7px;height:7px;border-radius:100%;background:#ec6353;top:6px;right:7px;border:2px solid white}
+.wrap{max-width:1460px;margin:auto;padding:32px 3.4%}
+h1,h2,h3,p{margin:0}h1{font-size:24px}h2{font-size:18px}h3{font-size:16px}
+.primary,.primary:hover{background:var(--brand);color:white;border-color:transparent;box-shadow:0 2px 4px #4732ad20}
+.primary:hover{background:#4038bc}
+.tabs{margin:22px 0;flex-wrap:wrap;gap:5px}
+.tabs button{border:none;background:transparent;color:var(--muted);padding:6px 12px}
+.tabs .on{background:#e8e7fc;color:#4941bb;font-weight:600}
+.search{display:flex;align-items:center;gap:8px;background:white;border:1px solid var(--line);border-radius:8px;color:var(--muted);padding:0 10px}
+.search input{border:none;width:175px;padding:7px 0;color:var(--ink)}
+#content{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(294px,100%),1fr));gap:20px}
+article,.empty,.item{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 5px #28376304;min-width:0}
+article{overflow:hidden;transition:box-shadow .2s}
+article:hover{box-shadow:0 5px 18px #2535630e;border-color:#cdd2e2}
+.graph{height:112px;background-color:var(--wash);background-image:radial-gradient(#52659224 .85px,transparent 1px);background-size:13px 13px;display:grid;place-items:center;position:relative}
+.graph>svg{width:100%;height:100px;color:var(--accent)}
+.copy{padding:17px 19px 13px}.copy p{margin:6px 0 17px;font-size:13px;color:var(--muted);min-height:42px}
+.tag{font-size:12px;border-radius:5px;background:#f1f3f8;color:#556279;padding:2px 8px;white-space:nowrap}
+.live{background:#e5f8f1;color:#0d7555}.warn{background:#fff2d9;color:#975409}
+.foot{border-top:1px solid #eef0f6;padding-top:11px}
+.link{color:var(--brand);font-weight:500;border:none;padding:4px;background:transparent;font-size:13px}
+.item,.empty{grid-column:1/-1}.item{padding:20px;gap:15px}.item>svg{width:24px;height:24px;color:var(--brand)}.item p{font-size:13px;color:var(--muted)}
+.empty{text-align:center;padding:75px 20px}.empty svg{width:38px;height:38px;color:var(--brand);margin-bottom:12px}.empty button{margin:18px auto 0}
+dialog{border:0;border-radius:16px;padding:26px;width:min(430px,92vw);color:var(--ink);box-shadow:0 20px 70px #20325830}
+dialog::backdrop{background:#15233d52}dialog p{margin:18px 0;color:#536078;white-space:pre-line}
+#menu{display:none}
+@media(max-width:950px){aside{display:none}.opened aside{display:flex;box-shadow:0 0 0 100vw #1c254443}main{margin:0}#menu{display:flex}.wrap{padding:22px}.opened #menu{position:fixed;left:228px;z-index:3;background:white}}
+@media(max-width:600px){header{gap:6px}.identity span:last-child,.crumb{display:none}.wrap{padding:18px 14px}.search{width:100%;margin-top:9px}.search input{flex:1}.item{flex-wrap:wrap}.tabs button{padding:6px 9px}h1{font-size:21px}}
+.row{flex-wrap:wrap}.panel,details{background:white;border-radius:14px;border:1px solid var(--line);margin:14px 0;overflow:hidden}
+summary,.pad{padding:16px 20px}summary{cursor:pointer;font-weight:600}
+.entry{padding:19px 20px;border-top:1px solid #edf0f6;gap:16px}.entry:first-child{border:0}
+.name{flex:2 1 178px;overflow-wrap:anywhere}.cell{flex:1 1 120px}
+small{display:block;margin-top:4px}.tile{padding:10px;background:var(--tint);color:var(--brand);border-radius:11px}
+.danger,#err,.bad{color:#b33440}.hint{padding:13px 16px;border-radius:10px;background:#eeedff;color:#443bad;margin:14px 0}
+dialog{width:min(570px,94vw);max-height:90vh;overflow:auto;box-sizing:border-box}
+form label{display:grid;gap:6px;margin:14px 0}form input,form select{width:100%}
+form .row input{flex:1}.slot{margin:9px 0}.dim:after{display:none}
+#login{min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 15% 10%,#e7e6ff,transparent 58%),#f7f8fc}
+#login article{display:grid;grid-template-columns:1fr 1fr;width:min(900px,100%);box-shadow:0 20px 70px #352e8910}
+#login section{padding:48px;min-width:0}#login .brand{padding:0;height:auto}
+.art{background:radial-gradient(#7168db2b 1px,transparent 1px) 0 0/16px 16px,linear-gradient(145deg,#fafaff,#e4e5ff)}
+.art svg.map{width:100%;height:auto;margin:38px 0 20px}
+#login button.primary{width:100%;justify-content:center;margin:22px 0}
+[hidden]{display:none!important}#err,.bad{margin:10px 0}
+@media(max-width:760px){#login article{display:block}#login section{padding:25px}.art>*:not(.brand){display:none}.entry{gap:10px;padding:16px}.name{flex-basis:70%}}
+</style>
+<aside>
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#5148d9"/><path d="M9 26V14a5 5 0 015-5h12M9 24l7-7h9" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/><circle cx="25" cy="24.5" r="3.5" fill="#b9f2df"/></svg>FlowMind</div>
+<nav></nav>
+<div class="tools"><section><small>样稿工具 · M9-2</small>
+<select id="role" aria-label="预览角色"><option>开发者视角</option><option>管理员视角</option></select>
+<select id="state" aria-label="预览状态"><option>正常内容</option><option>全部停用</option><option>无停用项</option><option>恢复受限</option><option>计划失效</option><option>加载中</option><option>空数据</option><option>无权限</option><option>服务异常</option></select>
+</section></div>
+</aside>
+<main>
+<header><button id="menu" aria-label="展开或收起导航" aria-expanded="false"></button><span class="muted crumb">工作台　/</span><strong id="crumb"></strong><div class="spacer"></div>
+<button class="bell" aria-label="查看消息"></button>
+<button class="identity"><span class="avatar">林</span><span id="account">林知远</span></button></header>
+<div class="wrap">
+<div class="row"><h1></h1><div class="spacer"></div><button class="primary" id="action"></button></div>
+<div class="tabs row"><div class="row" id="filters"></div><div class="spacer"></div><label class="search"><span></span><input type="search" aria-label="搜索"></label></div>
+<div id="content" aria-live="polite"></div>
+</div>
+</main>
+<div id="login"><article><section class="art"><div id="logo"></div>
+<svg class="map" viewBox="0 0 320 190" aria-hidden="true"><path d="M50 95H95Q115 95 115 75V60Q115 40 135 40H250M95 95Q115 95 115 115V133Q115 153 135 153H250" fill="none" stroke="#948eef" stroke-width="3"/>
+<g fill="white" stroke="#d2d0ff"><rect x="5" y="70" width="80" height="50" rx="14"/><rect x="160" y="14" width="144" height="52" rx="14" fill="#5148d9"/><rect x="160" y="127" width="144" height="52" rx="14"/></g>
+<g font-size="15" text-anchor="middle" fill="#4038bc"><text x="45" y="101">输入</text><text x="232" y="46" fill="white">✦　模型推理</text><text x="232" y="159">知识库检索</text></g></svg>
+<h1>可视化编排 AI 应用</h1><p class="muted">连接模型、知识库与工作流</p></section>
+<section><h1>登录 FlowMind</h1><p class="muted">请使用管理员分配的账号</p>
+<form id="signin"><label>账号<input id="uid" value="admin" autocomplete="off" required></label><label>密码<input id="pwd" type="password" value="demo1234" autocomplete="off" required></label><div class="bad" role="alert"></div><button class="primary">登录</button></form>
+<small>离线样稿 · 请勿输入真实凭据</small><select id="demo" aria-label="登录场景"><option>管理员登录</option><option>开发者登录</option><option>模拟登录失败</option></select></section></article></div>
+<dialog aria-labelledby="heading"></dialog>
+<script>
+const $=s=>document.querySelector(s)
+const paths={
+apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+bell:'M5 10a7 7 0 0114 0v4l2 3H3l2-3z M10 20q2 2 4 0',
+model:'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+users:'M14 21v-2a6 6 0 00-12 0v2 M12 7a4 4 0 11-8 0 4 4 0 018 0 M16 4q6 3 0 7 M17 14q5 2 5 7',
+search:'M17 10a7 7 0 11-14 0 7 7 0 0114 0 M15 15l6 6',
+plus:'M12 4v16 M4 12h16',menu:'M3 5h18 M3 12h18 M3 19h18',
+flow:'M3 6h6v6H3z M15 12h6v6h-6z M9 9h3v6h3',
+arrow:'M4 12h15 M13 6l6 6-6 6',alert:'M12 3L2 21h20z M12 10v4 M12 17v.3',
+play:'M7 4l12 8-12 8z',chat:'M3 4h18v13H9l-6 4z M8 9h8 M8 13h4'}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>'
+const dlg=$('dialog'),out=$('#content'),q=$('.search input'),state=$('#state'),role=$('#role')
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const dt=d=>{let t=new Date(Date.now()+86400000*d);return new Date(+t-t.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+const fmt=t=>t.replace('T',' '),btn=(s,f,c='link')=>`<button type="button" class="${c}" onclick="${f}">${s}</button>`
+const titles=['模型管理','开发者管理','站内通知'],data=[
+['智能客服','产品检索','通用对话','文档向量','内容审核','旧版客服','旧版检索','旧版助手','旧版对话'].map((n,i)=>({n,v:[1,3,6].includes(i),id:['qwen-plus','text-embedding-v3','deepseek-chat','bge-m3','qwen-lite','chat-v1','embed-v1','chat-v2','chat-v3'][i],def:i===1||i===2,off:i>=5,end:i===0?dt(4):'',times:i===0?[dt(1),dt(3)]:[],price:i===1?['0.5','CNY','1000000']:null,reason:'服务商停止维护旧版本'})),
+['lin','chen','wang','zhou','yu','lin_old','li_old','sun_old','wu_old'].map((n,i)=>({n,off:i>=5}))]
+let page=0,filter=0,expanded=false,pg=[0,0],seen=[false,false,true,true,true],scenario=''
+const admin=()=>role.selectedIndex===1
+$('#logo').innerHTML=$('.brand').outerHTML
+$('#menu').innerHTML=icon('menu')
+$('#menu').onclick=()=>document.body.classList.toggle('opened')
+$('.search span').innerHTML=icon('search')
+$('.bell').innerHTML=icon('bell')
+$('.bell').onclick=()=>go(2)
+$('.identity').onclick=()=>modal('账号菜单','<p>'+$('#account').textContent+'</p>','退出登录',login)
+function login(){
+ $('main').hidden=$('aside').hidden=true;$('#login').hidden=false;$('#pwd').value='demo1234';$('.bad').textContent=''
+}
+login()
+$('#demo').onchange=e=>{$('#uid').value=e.target.selectedIndex===1?'lin':'admin';$('#pwd').value='demo1234';$('.bad').textContent=''}
+$('#signin').onsubmit=e=>{
+ e.preventDefault()
+ if($('#demo').selectedIndex===2||$('#pwd').value!=='demo1234'||!['admin','lin'].includes($('#uid').value)){
+ $('.bad').textContent='账号或密码错误，请重新输入。';$('#pwd').value='';return}
+ role.selectedIndex=$('#uid').value==='admin'?1:0
+ $('#login').hidden=true;$('main').hidden=$('aside').hidden=false;go(admin()?0:2)
+}
+role.onchange=()=>go(admin()?0:2)
+state.onchange=()=>go(page,true)
+q.oninput=()=>{if(q.value&&!scenario){scenario=pg;pg=[0,0]}if(!q.value&&scenario){pg=scenario;scenario=''}else if(q.value)pg=[0,0];render()}
+function go(i,keep=false){
+ document.body.classList.remove('opened')
+ if(i<0)return modal('工作空间','<p>沿用已有页面，本次仅评审管理与通知。</p>')
+ page=i;filter=0;expanded=false;pg=[0,0];q.value='';scenario=''
+ if(!keep)state.selectedIndex=0
+ const nav=(i,k,n)=>btn(icon(k)+n,'go('+i+')','').replace('<button','<button '+(page===i?'aria-current="page"':''))
+ $('nav').innerHTML='<small>工作空间</small>'+nav(-1,'apps','我的应用')+nav(-2,'book','知识库')+nav(2,'bell',titles[2])+(admin()?'<small>平台管理</small>'+nav(0,'model',titles[0])+nav(1,'users',titles[1]):'')
+ $('#account').textContent=admin()?'admin':'lin';$('.avatar').textContent=admin()?'A':'L'
+ $('h1').textContent=$('#crumb').textContent=titles[i]
+ $('#action').hidden=i===2;$('#action').innerHTML=icon('plus')+(i?'创建开发者':'新增模型');$('#action').onclick=create
+ q.placeholder=['搜索配置名称或模型 ID','搜索账号','搜索通知或关联对象'][i];render()
+}
+function render(){
+ const s=state.value,term=q.value.trim().toLowerCase()
+ $('.bell').classList.toggle('dim',seen.every(Boolean))
+ $('#filters').innerHTML=[['全部','聊天','向量生成'],['开发者账号'],['全部','未读 '+seen.filter(x=>!x).length]][page].map((x,i)=>btn(x,'filter='+i+';pg=[0,0];render()',filter===i?'on':'')).join('')
+ out.style.display='block'
+ if(['加载中','空数据','无权限','服务异常'].includes(s)){
+ out.innerHTML='<div class="empty">'+icon('alert')+'<h2>'+({'空数据':'暂无数据','服务异常':'暂时无法加载','无权限':'没有访问权限'}[s]||'正在加载…')+'</h2>'+btn(s==='服务异常'?'重试':'返回正常场景','go(page)')+'</div>';return}
+ if(page===2)return notices(term)
+ const items=data[page].filter(x=>(!filter||filter===1&&!x.v||filter===2&&x.v)&&(x.n+' '+(x.id||'')).toLowerCase().includes(term))
+ const active=items.filter(x=>!x.off&&s!=='全部停用'),off=items.filter(x=>s!=='无停用项'&&(x.off||s==='全部停用'))
+ function group(a,j){
+ pg[j]=Math.max(0,Math.min(pg[j],Math.ceil(a.length/3)-1))
+ const start=pg[j]*3
+ return a.slice(start,start+3).map(x=>row(x,data[page].indexOf(x),j)).join('')+(a.length>3?`<div class="entry row"><small>共 ${a.length} 项</small><div class="spacer"></div>${start?btn('上一页','pg['+j+']--;render()'):''} ${pg[j]+1} / ${Math.ceil(a.length/3)} ${start+3<a.length?btn('下一页','pg['+j+']++;render()'):''}</div>`:'')
+ }
+ out.innerHTML=(!page&&active.some(x=>x.end)?'<div class="hint row">'+icon('alert')+' 有 '+active.filter(x=>x.end).length+' 个模型处于停用宽限期，已有绑定可用至截止时间。'+btn('查看影响','impact('+data[0].indexOf(active.find(x=>x.end))+')')+'</div>':'')+
+ '<h3>使用中 · '+active.length+'</h3><div class="panel">'+(active.length?group(active,0):'<div class="pad">'+(term?'没有匹配的使用中记录':off.length?'全部已停用，请展开下方列表':'暂无数据')+'</div>')+'</div>'+
+ (off.length?`<details ${term||expanded?'open':''}><summary>已停用 · ${off.length}</summary>${group(off,1)}</details>`:'')
+ if($('details')&&!term)$('details').ontoggle=e=>{if(e.target.isConnected&&!q.value)expanded=e.target.open}
+}
+function row(x,i,off){
+ const act=(t,k,c)=>btn(t,k+'('+i+')',c)
+ return `<div class="entry row"><span class="tile">${icon(page?'users':x.v?'book':'chat')}</span><div class="name"><b>${esc(x.n)}</b> ${x.def&&!off?'<span class="tag">默认</span>':''}<small>${page?'开发者':(x.v?'向量生成':'聊天')+' · '+esc(x.id)}</small></div>
+ <div class="cell"><span class="tag ${off?'':x.end?'warn':'live'}">${off?'已停用':x.end?'宽限期':'已启用'}</span>${x.end&&!off?'<small>'+fmt(x.end)+' 截止</small>':''}</div>
+ ${page?'':'<div class="cell">'+(x.v?(x.price?x.price[0]+' '+x.price[1]+'<small>每 '+Number(x.price[2]).toLocaleString()+' Token</small>':'费用未知')+' '+act('维护单价','price'):act('查看影响','impact'))+'</div>'}
+ <div class="row">${x.v?act('查看影响','impact'):''}${off?act(page?'恢复账号':'验证并启用','restore'):page?act('停用','disable','link danger'):(x.end?act('查看计划','planInfo'):act('计划停用','plan'))+act('更多 ⋯','more')}</div></div>`
+}
+function modal(title,body,ok,save){
+ dlg.innerHTML='<form><div class="row"><h2 id="heading">'+esc(title)+'</h2><div class="spacer"></div>'+btn('关闭','dlg.close()','flat')+'</div>'+body+'<div id="err" role="alert"></div>'+(ok?'<div class="row foot"><div class="spacer"></div>'+btn('取消','dlg.close()','')+'<button class="primary">'+ok+'</button></div>':'')+'</form>'
+ $('dialog form').onsubmit=e=>{e.preventDefault();if(save&&save()!==false){dlg.close();render()}}
+ if(!dlg.open)dlg.showModal();dlg.scrollTop=0
+}
+function fail(t){$('#err').textContent=t;return false}
+const val=id=>$('#'+id).value.trim(),field=(n,id,attr='')=>`<label>${n}<input id="${id}" required ${attr}></label>`
+function create(){
+ modal(page?'创建开发者':'新增模型',field(page?'账号':'配置名称','nm',page?'pattern="[A-Za-z0-9_.\\-]+" maxlength="64"':'maxlength="100"')+(page?field('初始密码','pass','type="password" minlength="8" maxlength="128"'):'<label>用途<select id="kind"><option>聊天</option><option>向量生成</option></select></label>'+field('模型 ID','mid')+field('服务地址','url','type="url"')+field('超时（毫秒）','timeout','type="number" min="500" max="60000" value="10000"')+field('API Key','pass','type="password"')+btn('测试连接','fail(\'模拟连接成功\')'))+'<small>仅填写虚构数据，不会向服务商发送请求。</small>',page?'创建':'验证并设为默认',()=>{
+ let n=val('nm');if(!n||data[page].some(x=>x.n===n))return fail('名称为空或已存在')
+ let v=!page&&!!$('#kind').selectedIndex
+ if(!page)data[0].filter(x=>x.v===v).forEach(x=>x.def=false)
+ data[page].unshift(page?{n}:{n,v,id:val('mid'),def:true,fresh:true});go(page)
+ })
+ if(!page)$('#kind').onchange=$('#url').oninput=()=>$('#pass').value=''
+}
+function restore(i){
+ const x=data[page][i]
+ modal('恢复使用 · '+x.n,page?'<p>恢复后可使用原密码重新登录，旧会话保持失效。</p>':'<p>检查原模型身份和连接，清除旧计划。已有默认模型保持不变。</p>',page?'确认恢复':'验证并启用',()=>{
+ if(state.value==='恢复受限')return fail(page?'账号不可恢复，请检查权限及账号状态。':'连接验证失败，模型仍为停用状态。')
+ x.off=false;x.end='';x.times=[];if(state.value==='全部停用'){data[page].forEach(y=>{y.off=y!==x;y.end='';y.def=false});state.selectedIndex=0}
+ })
+}
+function disable(i){const x=data[1][i];modal('停用账号 · '+x.n,'<p>立即注销该开发者的所有会话，恢复前无法登录。</p>','确认停用',()=>{x.off=true})}
+function price(i){
+ const x=data[0][i],p=x.price||['','CNY','1000000']
+ modal('维护单价 · '+x.n,field('单价','amount','type="number" min="0" step="any" value="'+p[0]+'"')+field('币种','currency','pattern="[A-Z]{3}" value="'+p[1]+'"')+field('每个计价单位的 Token 数','unit','type="number" min="1" step="1" value="'+p[2]+'"')+'<small>填 0 表示免费。清除后显示费用未知。</small>'+btn('清除价格','clearPrice('+i+')'),'保存单价',()=>{x.price=['amount','currency','unit'].map(val)})
+}
+function clearPrice(i){modal('清除价格','<p>此模型将显示费用未知。</p>','确认清除',()=>{data[0][i].price=null})}
+function impact(i){
+ const x=data[0][i],v=x.v
+ const ref=(a,b)=>'<details open><summary>'+a+'</summary><div class="entry">'+b+'</div></details>'
+ modal('停用影响 · '+x.n,(x.end?'<div class="hint">'+fmt(x.end)+' 截止 · 约剩 '+Math.max(0,Math.ceil((new Date(x.end)-Date.now())/3600000))+' 小时</div>':'')+(x.fresh?'<p>暂无引用</p>':
+ '<p>2 位所有者 · 2 个受影响应用'+(v?' · 1 个绑定知识库':'')+'</p>'+
+ (v?ref('直接绑定 · 1 个知识库','产品手册 · lin<small>以下应用通过「产品手册」间接引用此模型</small>'):'')+
+ ref('草稿 · 1 个应用','订单助手 · lin<small>'+(v?'检索产品手册':'生成答复')+' · 应用调用 328 次</small>')+
+ ref('当前线上 · 2 个应用','订单助手 v3 · lin<small>'+(v?'检索产品手册':'生成答复')+' · 应用调用 328 次</small><br>售后助手 v2 · chen<small>'+(v?'查找产品说明':'归纳问题')+' · 应用调用 95 次</small>')+
+ ref('仅历史 · 不计入当前影响','培训助手 v1 · wang<small>不发送提醒</small>')+
+ '<small>'+fmt(dt(-7))+' 至 '+fmt(dt(0))+' · 按应用统计 API 调用，同一应用不重复相加，不代表节点调用次数。</small>')+
+ (x.off?'':x.end?btn('查看计划','planInfo('+i+')','primary'):btn('计划停用','plan('+i+')','primary')))
+}
+function more(i){
+ const x=data[0][i]
+ modal(x.n,'<p>'+esc(x.id)+'</p>'+(!x.def&&!x.end?btn('设为默认','makeDefault('+i+')'):'')+btn('紧急停用','plan('+i+',true)','link danger'))
+}
+function makeDefault(i){let x=data[0][i];modal('设为默认 · '+x.n,'<p>只影响后续新绑定。</p>','确认',()=>data[0].filter(y=>x.v===y.v).forEach(y=>y.def=x===y))}
+function slot(t=''){return `<div class="row slot"><input aria-label="提醒时间" required type="datetime-local" value="${t}">${btn('移除','this.parentElement.remove()')}</div>`}
+function plan(i,now=false){
+ const x=data[0][i],alts=data[0].map((y,j)=>x.v===y.v&&!y.off&&!y.end&&x!==y?'<option value="'+j+'">'+esc(y.n)+'</option>':'').join('')
+ const blocked=x.def&&!alts&&!now
+ modal((now?'紧急停用':'计划停用')+' · '+x.n,
+ '<div class="hint">'+(x.fresh?'暂无引用':(x.v?'1 个知识库 · ':'')+'2 个应用 · 2 位所有者')+(now?'，确认后立即停用。':'，截止后现有绑定将不可用。')+btn('查看影响','impact('+i+')')+'</div>'+
+ (x.def?alts?'<label>替代默认模型<select id="alt" required><option value="">请选择</option>'+alts+'</select></label>':blocked?'<p class="danger">暂无同用途替代模型，请先添加可用配置。</p>':'<p>没有替代项，停用后将无法新建此用途的绑定。</p>':'')+
+ field('停用原因','reason','maxlength="300"')+(now?'':field('截止时间（本地时间）','end','type="datetime-local" value="'+dt(7)+'"')+
+ '<h3>站内提醒</h3><small>可选。发送前重新核对依赖，每位所有者每个时点最多收到一次。</small><div id="slots">'+slot(dt(1))+slot(dt(5))+'</div>'+btn('＋ 添加提醒',"document.querySelector('#slots').insertAdjacentHTML('beforeend',slot())")),blocked?'':now?'立即停用':'确认计划',()=>{
+ if(state.value==='计划失效')return fail('配置版本已变化，请关闭后重新核对影响。')
+ if(!val('reason'))return fail('请填写停用原因')
+ const times=Array.from(dlg.querySelectorAll('.slot input'),e=>e.value),end=now?'':val('end')
+ if(!now&&new Date(end)<=new Date())return fail('截止时间必须晚于当前时间')
+ if(new Set(times).size!==times.length)return fail('提醒时间不能重复')
+ if(times.some(t=>new Date(t)<=new Date()||t>=end))return fail('提醒须晚于当前时间且早于截止时间')
+ if($('#alt'))data[0][val('alt')].def=true
+ Object.assign(x,{end,times:times.sort(),off:now,def:false,reason:val('reason')})
+ })
+}
+function planInfo(i){
+ const x=data[0][i]
+ modal('停用计划 · '+x.n,'<p>'+esc(x.reason)+'<br>截止于 '+fmt(x.end)+'</p><h3>站内提醒</h3><p>'+(x.times.map(fmt).join('<br>')||'未设置额外提醒')+'</p>'+btn('查看影响','impact('+i+')')+btn('撤销计划','cancelPlan('+i+')','link danger'))
+}
+function cancelPlan(i){modal('撤销停用计划','<p>恢复可绑定状态，取消所有未发送的提醒。</p>','确认撤销',()=>{if(state.value==='计划失效')return fail('计划已失效，请刷新。');Object.assign(data[0][i],{end:'',times:[]})})}
+function notices(term){
+ const events=[
+ ['模型即将停用','订单助手 · 线上 v3','服务商停止维护旧版本','草稿已修复，线上版本仍在使用「智能客服」。请核对后重新发布。','查看应用'],
+ ['向量模型计划停用','产品手册 · 知识库','模型服务调整','知识库仍绑定旧向量模型，请前往知识库查看。','查看知识库'],
+ ['模型停用计划已撤销','售后助手','服务恢复','已处理，无需更换模型。'],
+ ['关联应用已删除','应用不可用','资源已删除','原应用已删除，无需处理。'],
+ ['访问权限已变化','关联对象不可见','权限变化','当前账号无权访问此资源。']]
+ out.innerHTML=events.map(([title,obj,why,desc,action],i)=>filter&&seen[i]||![title,obj,why].join('').toLowerCase().includes(term)?'':`<article class="panel pad"><div class="row"><span class="tag ${seen[i]?'':'warn'}">${seen[i]?'已读':'未读'}</span><h3>${title}</h3><div class="spacer"></div><small>${fmt(dt(-i-1))}</small></div><p style="margin:14px 0 6px"><b>${obj}</b>　${why}</p><p class="muted">${desc}</p><div class="row" style="margin-top:12px"><small>${action?'截止时间 · '+fmt(dt(i?8:4)):'无需操作'}</small><div class="spacer"></div>${seen[i]?'':btn('标为已读','seen['+i+']=true;render()')}${action?btn(action,'go(-1)',''):''}</div></article>`).join('')||'<div class="empty">暂无匹配的通知</div>'
+}
+</script>

@@ -75,8 +75,13 @@ public class ChatController {
                 """,Releases.digest(auth.substring(7)));
         if(rows.isEmpty()) throw new Failure(40101,"应用密钥无效");
         var row=rows.getFirst();
-        long key=(long)row.get("id"),owner=(long)row.get("owner_id");
-        Long count=redis.execute(COUNT,List.of("flowmind:chat:"+key));
+        return execute(row,(long)row.get("id"),request);
+    }
+
+    Object execute(Map<String,Object> row,Long key,ChatInput request) throws Exception {
+        long owner=(long)row.get("owner_id");
+        String counter=key==null?"flowmind:console:"+owner+":"+row.get("app"):"flowmind:chat:"+key;
+        Long count=redis.execute(COUNT,List.of(counter));
         if(count==null || count>(int)row.get("qpm_limit")) throw new Failure(42901,"请求过于频繁，请稍后重试");
         List<GraphCompiler.Step> steps;
         try { steps=engine.compiler.compile(json.readTree((String)row.get("canvas"))); }
@@ -87,7 +92,7 @@ public class ChatController {
         for(var step:steps) if(step.type().equals("knowledgeRetrieval"))
             ((ObjectNode)step.config()).put("ownerId",owner);
         boolean streaming=request.responseMode().equals("streaming");
-        var run=new DebugRun(db,steps,(long)row.get("app"),owner,(String)row.get("name"),(int)row.get("release_version"),key,streaming);
+        var run=new DebugRun(db,steps,(long)row.get("app"),owner,(String)row.get("name"),(int)row.get("release_version"),key,streaming,key==null);
         var emitter=run.start(engine,input);
         if(streaming) return emitter;
         Result response=run.awaitResult();

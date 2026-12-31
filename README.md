@@ -1,5 +1,7 @@
 # FlowMind
 
+v1.0.0 为毕业设计正式交付版，按[本地启动](#本地启动)运行单实例后端即可演示，无需公网部署。范围与验收条件见[开发计划](docs/development/05-开发计划.md)和[前端 UI/UX 设计说明书](docs/design/06-前端UI与交互设计说明书.md)。分批验证见 [M9 验收教程](docs/development/M9-验收教程.md)。
+
 本地综合验收见 [M8 验收教程](docs/development/M8-验收教程.md)。使用单实例后端，重启时保留原数据卷、文档目录和加密主密钥。请勿在开发库执行停用在用模型、吊销在用密钥等破坏性测试。
 
 ## M7 发布与外部调用（v0.8.0）
@@ -69,7 +71,7 @@ mvn -B -ntp -f backend/pom.xml -pl flowmind-ai -am -Dtest=ProviderIT "-Dsurefire
 
 本地环境前置 URL 为 `http://127.0.0.1:8080`，路径已含 /api/v1。先调用 POST /api/v1/auth/login，将返回的 data.token 保存为本地私密变量 token，在 Bearer 认证中填写 `{{token}}`，避免重复添加 Bearer。健康检查与登录无需认证。请勿把凭证保存到共享示例。
 
-首次启动时 Flyway 执行 V1～V6，已有库只应用待执行的迁移。应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
+首次启动时 Flyway 按顺序执行当前版本附带的迁移，已有库只应用待执行的迁移。应用检查切片表访问权限和 Redis PING。/api/health 仅表示 HTTP 服务可响应。
 
 ## 本地启动
 
@@ -81,7 +83,7 @@ $env:FLOWMIND_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '首�
 
 没有管理员时，启动程序用此密码创建 admin。已有管理员不会重置密码。首次启动后从启动环境移除该变量，后续启动无需注入。未配置时跳过初始化。请勿把密码写入仓库。
 
-使用 JDK 21、Maven 3.9、Node.js 24 和 pnpm 11.5.2。以下命令从仓库根目录执行。
+使用 PowerShell 7、Docker Desktop（Linux 容器）、JDK 21、Maven 3.9、Node.js 24 和 pnpm 11.5.2。已有实例请保留 .env、模型主密钥和文档目录，启动前确认 5432、6379、8080、5173 端口没有冲突。同一开发库只启动一个后端。以下命令从仓库根目录执行。
 
 ```powershell
 # 首次启动需要 Docker Desktop Linux 引擎。已有 .env 时保留原密码。
@@ -89,18 +91,19 @@ if (!(Test-Path .env)) { ./scripts/init-env.ps1 }
 docker compose --env-file .env -f deploy/compose.yaml up -d --wait
 if ($LASTEXITCODE) { throw 'Compose startup failed' }
 mvn -f backend/pom.xml verify
+if ($LASTEXITCODE) { throw 'Backend build failed' }
 java -jar backend/flowmind-server/target/flowmind-server-0.1.0-SNAPSHOT.jar
 ```
 
 在另一个终端启动前端。
 
 ```powershell
-cd frontend
+Set-Location frontend
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-打开 http://127.0.0.1:5173 查看后端连接状态。开发环境由 Vite 代理 /api，后端默认监听 127.0.0.1:8080。访问 /api/health 检查进程，访问 /doc.html 查看开发接口文档。
+打开 http://127.0.0.1:5173 登录。首次使用时，管理员配置并验证聊天模型和向量模型，设置默认项并创建开发者账号。切换开发者后按 [M9 演示步骤](docs/development/M9-验收教程.md#81-复验入口与输入) 操作。演示数据需在本地创建，真实调用可能计费。开发环境由 Vite 代理 /api，后端默认监听 127.0.0.1:8080。访问 /api/health 检查进程，访问 /doc.html 查看开发接口文档。
 
 ## 配置与验证
 

@@ -31,9 +31,9 @@ it('M4-2/4 preserves retired IDs and local edits on conflict',async()=>{
   const click=(text:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(text))!.click()
   try{
     await vi.waitFor(()=>expect(root.textContent).toContain('v4'))
-    click('＋ 大语言模型')
+    click('大语言模型')
     await nextTick()
-    expect(root.querySelector('select')?.value).toBe('456')
+    expect(root.querySelector<HTMLSelectElement>('fieldset select')?.value).toBe('456')
     const input=root.querySelector<HTMLInputElement>('fieldset input')!
     input.value='本地修改'
     input.dispatchEvent(new Event('input'))
@@ -77,7 +77,11 @@ it('M6-2/3 restores order config and renders skipped nodes without start events'
   try{
     await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
     root.querySelector<HTMLButtonElement>('button.primary')!.click()
+    await nextTick()
+    root.querySelector<HTMLButtonElement>('.tray button.primary')!.click()
     await vi.waitFor(()=>expect(root.textContent).toContain('请补充订单号'))
+    expect(root.textContent?.split('请补充订单号')).toHaveLength(2)
+    expect(root.querySelectorAll('.tray details[open]')).toHaveLength(0)
     expect(root.textContent).toContain('lookup · SKIPPED 0 ms')
     expect(root.textContent).toContain('ask · SUCCEEDED 1 ms')
     expect(api.mock.calls[2][2].canvas).toEqual(order)
@@ -93,9 +97,9 @@ it('M6-2 rejects malformed JSON and saves typed POST fields',async()=>{
   const click=(text:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(text))!.click()
   try{
     await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
-    click('＋ HTTP 请求')
+    click('HTTP 请求')
     await nextTick()
-    const method=root.querySelector('select')!
+    const method=root.querySelector<HTMLSelectElement>('fieldset select')!
     method.value='POST'
     method.dispatchEvent(new Event('change'))
     await nextTick()

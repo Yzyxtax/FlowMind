@@ -57,3 +57,65 @@ it('requires a replacement when scheduling the default and sends a timestamp and
     }))
   } finally { app.unmount() }
 })
+
+it('M9-2 拒绝重复与越界提醒，保留输入并按时间戳提交',async()=>{
+  const model={id:'42',name:'客服',type:'CHAT',planVersion:2,status:'ACTIVE'}
+  const api=vi.fn().mockResolvedValue([model])
+  const root=document.createElement('div')
+  const app=createApp(ModelPanel,{api})
+  app.mount(root)
+  try{
+    await vi.waitFor(()=>expect(root.querySelector('article')).not.toBeNull())
+    const click=(text:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent===text)!.click()
+    click('计划停用')
+    await nextTick()
+    click('＋ 添加提醒')
+    click('＋ 添加提醒')
+    await nextTick()
+    const inputs=root.querySelectorAll<HTMLInputElement>('.plan input')
+    function fill(i:number,value:string){
+      inputs[i].value=value
+      inputs[i].dispatchEvent(new Event('input'))
+    }
+    fill(0,'2090-05-01T00:00')
+    fill(1,'下线')
+    fill(2,'2090-04-01T00:00')
+    fill(3,'2090-04-01T00:00')
+    const submit=()=>root.querySelector('.plan')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    submit()
+    await vi.waitFor(()=>expect(root.textContent).toContain('提醒时间不能重复'))
+    fill(3,'2090-05-01T00:00')
+    submit()
+    await vi.waitFor(()=>expect(root.textContent).toContain('早于截止时间'))
+    expect(api.mock.calls.filter(c=>c[1]==='POST')).toHaveLength(0)
+    fill(3,'2090-04-20T00:00')
+    submit()
+    await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('models/42/lifecycle','POST',
+      expect.objectContaining({reason:'下线',reminders:[2,3].map(i=>new Date(inputs[i].value).toISOString())})))
+  }finally{app.unmount()}
+})
+
+it('M9-2 影响明细按需请求、行内折叠、刷新后失效',async()=>{
+  const api=vi.fn(async (path:string)=>path==='models'?[{id:'7',name:'客服',status:'ACTIVE',type:'CHAT',disableAt:null}]:
+    {start:'2026-01-01',end:'2026-01-08',references:[{source:'LIVE',resourceId:'1',name:'应用'}]})
+  const root=document.createElement('div')
+  const app=createApp(ModelPanel,{api:api as unknown as <T>(path:string)=>Promise<T>})
+  app.mount(root)
+  const click=async(text:string)=>{
+    Array.from(root.querySelectorAll('button')).find(b=>b.textContent===text)!.click()
+    await nextTick()
+  }
+  try{
+    await vi.waitFor(()=>expect(root.querySelector('article')).not.toBeNull())
+    expect(api).toHaveBeenCalledTimes(1)
+    await click('查看影响')
+    await vi.waitFor(()=>expect(root.querySelector('article details')?.hasAttribute('open')).toBe(false))
+    await click('收起影响')
+    await click('查看影响')
+    expect(api).toHaveBeenCalledTimes(2)
+    await click('刷新')
+    await vi.waitFor(()=>expect(root.querySelector('.impact')).toBeNull())
+    await click('查看影响')
+    expect(api.mock.calls.filter(([path])=>path.endsWith('/impact'))).toHaveLength(2)
+  }finally{app.unmount()}
+})

@@ -48,7 +48,7 @@ public class DebugController {
     public record Trace(@Schema(description="运行标识") String traceId,@Schema(description="应用 ID") String appId,
                         @Schema(description="调试时草稿版本",nullable=true) Long canvasVersion,
                         @Schema(description="正式调用版本",nullable=true) Integer releaseVersion,
-                        @Schema(description="执行来源",allowableValues={"DEBUG","API"}) String runType,
+                        @Schema(description="执行来源",allowableValues={"DEBUG","API","CONSOLE"}) String runType,
                         @Schema(description="应用名称") String appName,
                         @Schema(description="开始时间",format="date-time") String startedAt,
                         @Schema(description="调用密钥 ID",nullable=true) String apiKeyId,@Schema(description="执行状态") String status,
@@ -87,7 +87,7 @@ public class DebugController {
     }
 
     public record RunSummary(@Schema(description="运行标识") String traceId,
-                             @Schema(description="来源",allowableValues={"DEBUG","API"}) String runType,
+                             @Schema(description="来源",allowableValues={"DEBUG","API","CONSOLE"}) String runType,
                              @Schema(description="草稿或发布版本") long version,
                              @Schema(description="开始时间",format="date-time") String startedAt,
                              @Schema(description="运行状态") String status,
