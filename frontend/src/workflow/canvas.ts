@@ -3,13 +3,13 @@ export type Variable={name:string,type:string,required:boolean,defaultValue?:unk
 export type Candidate={edgeId:string,value:string}
 export type Item={
   id:string,type:keyof typeof labels,name:string,position:{x:number,y:number},
-  config:{kbId?:string,query?:string|Record<string,unknown>,topK?:number,variables?:Variable[],modelId?:string,prompt?:string,systemPrompt?:string,temperature?:number,maxTokens?:number,output?:string,
+  config:{template?:string,kbId?:string,query?:string|Record<string,unknown>,topK?:number,variables?:Variable[],modelId?:string,prompt?:string,systemPrompt?:string,temperature?:number,maxTokens?:number,output?:string,
     left?:string|number|boolean,right?:string|number|boolean,operator?:string,candidates?:Candidate[],
     method?:string,url?:string,headers?:Record<string,string>,body?:unknown}
 }
 export type Canvas={schemaVersion:string,viewport:{x:number,y:number,zoom:number},nodes:Item[],
   edges:{id:string,source:string,target:string,sourcePort:string,targetPort:string}[]}
-export const labels={start:'开始',knowledgeRetrieval:'知识检索',llm:'大语言模型',ifElse:'条件分支',httpRequest:'HTTP 请求',variableAggregator:'变量聚合',end:'结束'}
+export const labels={start:'开始',knowledgeRetrieval:'知识检索',templateTransform:'模板转换',llm:'大语言模型',ifElse:'条件分支',httpRequest:'HTTP 请求',variableAggregator:'变量聚合',end:'结束'}
 const port=(position:string)=>({position,attrs:{circle:{r:6,magnet:false,stroke:'#5148d9',fill:'white',strokeWidth:2}}})
 export function shape(item:Item){
   const items=item.type==='ifElse'?['input','true','false']:['input','output'].filter(p=>p==='input'?item.type!=='start':item.type!=='end')
@@ -61,14 +61,15 @@ export function candidates(c:Canvas,node:Item,reset?:string){
 export function validParams({temperature:t,maxTokens:m}:Item['config']){
   return (t===undefined||t>=0&&t<=2)&&(m===undefined||Number.isInteger(m)&&m>0&&m<=2147483647)
 }
-export const outputs={knowledgeRetrieval:['chunks','count'],llm:['text'],ifElse:['conditionResult'],httpRequest:['status','body'],variableAggregator:['merged'],end:[]}
+export const outputs={knowledgeRetrieval:['chunks','count'],templateTransform:['text'],llm:['text'],ifElse:['conditionResult'],httpRequest:['status','body'],variableAggregator:['merged'],end:[]}
 export const groups:{title:string,types:Item['type'][]}[]=[
   {title:'输入与输出',types:['start','end']},
   {title:'智能处理',types:['llm','knowledgeRetrieval']},
+  {title:'数据处理',types:['templateTransform']},
   {title:'逻辑控制',types:['ifElse','variableAggregator']},
   {title:'外部服务',types:['httpRequest']}
 ]
-export const icons={start:'▷',end:'✓',llm:'✦',knowledgeRetrieval:'▤',httpRequest:'↗',ifElse:'⑂',variableAggregator:'⋈'}
+export const icons={start:'▷',end:'✓',templateTransform:'T',llm:'✦',knowledgeRetrieval:'▤',httpRequest:'↗',ifElse:'⑂',variableAggregator:'⋈'}
 export const outlets=(type:Item['type'])=>type==='end'?[]:type==='ifElse'?['true','false']:['output']
 
 // Freeze the topology once per gesture. The original edge remains intact until a valid drop.
@@ -163,6 +164,10 @@ export function checkDraft(c:Canvas){
       case 'knowledgeRetrieval':
         if(!k.kbId||!String(k.query??'').trim()||!Number.isInteger(k.topK??5)||(k.topK??5)<1)fail('请检查知识库、问题和召回数量')
         validate(k.query,'问题');break
+      case 'templateTransform':
+        if(typeof k.template!=='string'||!k.template.trim())fail('请填写转换模板')
+        else validate(k.template,'转换模板')
+        break
       case 'end':
         if(!k.output?.trim())fail('请填写输出模板')
         validate(k.output,'输出模板');break

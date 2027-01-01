@@ -50,6 +50,7 @@ public final class Workflow {
         var args=context.objectNode();
         switch (step.type()) {
             case "start" -> { return input.deepCopy(); }
+            case "templateTransform" -> args.put("template",step.templates().get("template").render(context,true));
             case "ifElse" -> {
                 for (String k:List.of("left","right")) {
                     var t=step.templates().get(k);

@@ -101,6 +101,7 @@ function add(type:Item['type'],event?:DragEvent){
   if(!event)while(nodes.some(n=>Math.abs(n.position().x-point.x)<200&&Math.abs(n.position().y-point.y)<105))point.y+=124
   const config:Item['config']=type==='start'?{variables:[{name:'query',type:'string',required:true}]}:
     type==='ifElse'?{left:'',operator:'ne',right:''}:type==='variableAggregator'?{candidates:[]}:
+    type==='templateTransform'?{template:''}:
     type==='httpRequest'?{method:'GET',url:''}:
     type==='knowledgeRetrieval'?{query:'',topK:5}:type==='end'?{output:''}:{modelId:models.value.find(m=>m.isDefault)?.id,prompt:'',maxTokens:512}
   graph.addNode(shape({id,type,name:labels[type],position:{x:point.x,y:point.y},config}))
@@ -521,6 +522,11 @@ onUnmounted(()=>{
               <label>最大 Token 数<input :value="item.config.maxTokens" @input="item.config.maxTokens=($event.target as HTMLInputElement).value===''?undefined:($event.target as HTMLInputElement).valueAsNumber" type="number" min="1"></label>
               </details>
               <p v-if="!validParams(item.config)">温度须在 0–2，Token 数须为正整数。</p>
+            </template>
+            <template v-else-if="item.type==='templateTransform'">
+              <label>转换模板<textarea v-model="item.config.template" rows="6" placeholder="输入文本，或插入上游变量"/></label>
+              <button class="plain link" @click="pick($event)">＋ 插入变量</button>
+              <small>输出为文本，对象和数组按 JSON 格式显示。</small>
             </template>
             <label v-else>输出模板<textarea v-model="item.config.output"/></label>
             <button v-if="item.type==='end'" class="plain link" @click="pick($event)">＋ 插入变量</button>

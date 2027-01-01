@@ -5,7 +5,7 @@ import {it,vi,expect} from 'vitest'
 import Editor from './Editor.vue'
 import sample from './sample.json'
 import order from '../../../backend/flowmind-server/src/test/resources/m6-order.json'
-import {candidates,shape,upstream,type Canvas} from './canvas'
+import {candidates,checkDraft,shape,upstream,type Canvas} from './canvas'
 
 // Keep the X6 model while replacing the SVG view in jsdom.
 vi.mock('@antv/x6',async importOriginal=>{
@@ -20,6 +20,46 @@ vi.mock('@antv/x6',async importOriginal=>{
   }
   return {...x6,Graph:Headless}
 })
+it('M10-2 模板只读上游字段，下游可重复使用 text',()=>{
+  const c=structuredClone(sample) as Canvas
+  const transform=c.nodes[1]
+  transform.type='templateTransform'
+  transform.config={template:'{{start.query}}'}
+  c.nodes[2].config.output='{{reply.text}} / {{reply.text}}'
+  expect(checkDraft(c)).toEqual([])
+  expect(upstream(c,'reply')).toEqual(['{{start.query}}'])
+  expect(upstream(c,'end')).toContain('{{reply.text}}')
+  expect(shape(transform).ports.items.map(p=>p.id)).toEqual(['input','output'])
+  for(const bad of ['  ','{{start.query','{{reply.text}}','{{start.missing}}','{{end.output}}']){
+    transform.config.template=bad
+    expect(checkDraft(c)).toHaveLength(1)
+  }
+})
+
+it('M10-2 从数据处理添加多行模板，保存时不绑定模型',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:sample,canvasVersion:1})
+    .mockResolvedValueOnce([{id:'456',type:'CHAT',isDefault:true}]).mockResolvedValueOnce({canvasVersion:2})
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  app.mount(root)
+  const click=(text:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(text))!.click()
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
+    expect(root.textContent).toContain('数据处理')
+    click('模板转换')
+    await nextTick()
+    const area=root.querySelector<HTMLTextAreaElement>('fieldset textarea')!
+    expect(area.value).toBe('')
+    area.value='设备清单\n库存 2'
+    area.dispatchEvent(new Event('input'))
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('已保存 v2'))
+    const node=api.mock.calls[2][2].canvas.nodes[3]
+    expect(node.type).toBe('templateTransform')
+    expect(node.config).toEqual({template:'设备清单\n库存 2'})
+  }finally{app.unmount()}
+})
+
 it('M4-2/4 preserves retired IDs and local edits on conflict',async()=>{
   const api=vi.fn().mockResolvedValueOnce({canvas:sample,canvasVersion:4,
     bindings:[{id:'123',name:'旧模型',status:'DISABLED'}]})

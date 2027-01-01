@@ -49,6 +49,13 @@ public final class Builtins {
         public Output execute(Step step,ObjectNode args,Consumer<String> delta) { return new Output(args); }
     }
 
+    @Component @NodeType("templateTransform")
+    public static class TemplateTransform implements Executor {
+        public Output execute(Step step,ObjectNode args,Consumer<String> delta) {
+            return new Output(args.objectNode().put("text",args.get("template").textValue()));
+        }
+    }
+
     @Component @NodeType("end")
     public static class End implements Executor {
         public Set<String> ports() { return Set.of(); }

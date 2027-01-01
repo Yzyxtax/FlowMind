@@ -18,6 +18,7 @@ public final class GraphCompiler {
 
     public GraphCompiler() {
         this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of(),
+                "templateTransform",Set.of("output"),
                 "ifElse",Set.of("true","false"),"httpRequest",Set.of("output"),"variableAggregator",Set.of("output")));
     }
 
@@ -172,6 +173,13 @@ public final class GraphCompiler {
                 fields.put(id+".status","number");
                 fields.put(id+".body","any");
             }
+            if (type.equals("templateTransform")) {
+                String field=id+".config.template";
+                var template=config.path("template");
+                check(template.isTextual() && !template.textValue().isBlank(),field);
+                templates.put("template",parse(template.textValue(),fields,field,true));
+                fields.put(id+".text","string");
+            }
             if (type.equals("end")) templates.put("output",parse(required(config,"output"),fields,id+".config.output"));
             available.put(id,fields);
             plan.add(new Step(id,type,config,List.copyOf(outgoing.get(id)),upstream.size(),Map.copyOf(templates)));
@@ -272,9 +280,15 @@ public final class GraphCompiler {
             return v;
         }
         public String render(ObjectNode context) {
+            return render(context,false);
+        }
+        String render(ObjectNode context,boolean transform) {
             var out=new StringBuilder();
             for (var part:parts) {
-                if (part.path.isEmpty()) { out.append(part.literal); continue; }
+                if (part.path.isEmpty()) {
+                    append(out,part.literal,transform);
+                    continue;
+                }
                 JsonNode value=lookup(context,part);
                 check(!value.isMissingNode(),field);
                 if (part.path.size()==2 && part.path.get(1).equals("chunks") && value.isArray()
@@ -283,10 +297,16 @@ public final class GraphCompiler {
                             .append("\n").append(hit.path("content").asText()).append("\n");
                     continue;
                 }
-                check(!value.isNull() && (parts.size()!=1 || value.isTextual()),field);
-                out.append(value.isTextual()?value.textValue():value.toString());
+                check(!value.isNull() && (transform || parts.size()!=1 || value.isTextual()),field);
+                append(out,value.isTextual()?value.textValue():value.toString(),transform);
             }
             return out.toString();
+        }
+        private void append(StringBuilder out,String text,boolean transform) {
+            // Bound expansion before appending repeated references in chained transforms.
+            if (transform && text.length()>1_048_576-out.length())
+                throw new Workflow.Problem("TEMPLATE_OUTPUT_LIMIT","模板输出超过长度上限 "+field);
+            out.append(text);
         }
     }
 
