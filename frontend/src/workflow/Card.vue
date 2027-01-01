@@ -20,6 +20,7 @@ const summary=computed(()=>{
   const {type,config:k}=item.value
   switch(type){
     case 'start':return k.variables?.map(v=>v.name).join('、')||'未设置输入'
+    case 'parameterExtractor':return k.modelId?(k.fields?.length??0)+' 个提取字段':'请选择聊天模型'
     case 'jsonParse':return k.input?(k.fields?.length??0)+' 个输出字段':'请选择 JSON 输入'
     case 'templateTransform':return k.template?.trim()?'文本输出 · text':'请填写转换模板'
     case 'end':return '最终回答'

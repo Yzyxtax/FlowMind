@@ -106,6 +106,7 @@ function add(type:Item['type'],event?:DragEvent){
   if(!event)while(nodes.some(n=>Math.abs(n.position().x-point.x)<200&&Math.abs(n.position().y-point.y)<105))point.y+=124
   const config:Item['config']=type==='start'?{variables:[{name:'query',type:'string',required:true}]}:
     type==='ifElse'?{left:'',operator:'ne',right:''}:type==='variableAggregator'?{candidates:[]}:
+    type==='parameterExtractor'?{modelId:models.value.find(m=>m.isDefault)?.id,input:'',fields:[newMapping(true)]}:
     type==='jsonParse'?{input:'',fields:[newMapping()]}:
     type==='templateTransform'?{template:''}:
     type==='httpRequest'?{method:'GET',url:''}:
@@ -532,13 +533,15 @@ onUnmounted(()=>{
               <label>召回数量<input v-model.number="item.config.topK" type="number" min="1" placeholder="5"></label>
               <small>将 chunks 插入下游提示词，可按相似度顺序引用文件名和正文。</small>
             </template>
-            <template v-else-if="item.type==='llm'">
+            <template v-else-if="item.type==='llm'||item.type==='parameterExtractor'">
               <label>聊天模型<select v-model="item.config.modelId">
                 <option v-if="unavailable" :value="item.config.modelId">{{ binding?.name || item.config.modelId }} · 原引用</option>
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} {{ m.isDefault?'· 默认':'' }}</option>
               </select></label>
               <p v-if="unavailable">{{ binding?.status==='DEPRECATING'?'计划停用':'已失效' }} {{ binding?.disableAt }}，请在上方更换模型</p>
               <p v-if="!models.length">暂无可选聊天模型，请联系管理员。</p>
+            </template>
+            <template v-if="item.type==='llm'">
               <label>用户提示词<textarea v-model="item.config.prompt"/></label>
               <button class="plain link" @click="pick($event)">＋ 插入变量</button>
               <details><summary>系统提示词与模型参数</summary>
@@ -549,27 +552,35 @@ onUnmounted(()=>{
               </details>
               <p v-if="!validParams(item.config)">温度须在 0–2，Token 数须为正整数。</p>
             </template>
-            <template v-else-if="item.type==='jsonParse'">
-              <label>JSON 输入<input v-model="item.config.input" placeholder="单个完整变量引用"></label>
-              <button class="plain link" @click="pick($event)">选择变量</button>
-              <small>支持文本、对象或数组，最多 1 MiB、32 层。可选路径缺失时省略，值为 null 时失败。</small>
+            <template v-else-if="item.type==='jsonParse'||item.type==='parameterExtractor'">
+              <template v-if="item.type==='parameterExtractor'">
+                <label>提取文本<textarea v-model="item.config.input" rows="4" placeholder="输入借用需求，或插入变量"/></label>
+                <button class="plain link" @click="pick($event)">＋ 插入变量</button>
+                <small>仅向聊天模型发送渲染后的文本、字段定义与提取规则。试运行和正式调用都可能计费。缺失的可选字段会省略。</small>
+              </template>
+              <template v-else>
+                <label>JSON 输入<input v-model="item.config.input" placeholder="单个完整变量引用"></label>
+                <button class="plain link" @click="pick($event)">选择变量</button>
+                <small>支持文本、对象或数组，最多 1 MiB、32 层。可选路径缺失时省略，值为 null 时失败。</small>
+              </template>
               <div v-for="(f,i) in item.config.fields" :key="i">
                 <strong>字段 {{ i+1 }}</strong>
-                <label>路径<input v-model="f.path" placeholder="items[0].stock"></label>
+                <label v-if="item.type==='parameterExtractor'">提取描述<textarea v-model="f.description" maxlength="256" placeholder="如借用设备的台数"/></label>
+                <label v-else>路径<input v-model="f.path" placeholder="items[0].stock"></label>
                 <label>输出名<input v-model="f.name" placeholder="stock" maxlength="64"></label>
                 <label>类型<select v-model="f.type"><option v-for="t in fieldTypes" :key="t">{{ t }}</option></select></label>
                 <label><input v-model="f.required" type="checkbox">必填</label>
-                <small v-if="item.config.fields && draft" class="danger">{{ mappingError(item.config.fields,i,referenceType(draft,item.config.input)) }}</small>
+                <small v-if="item.config.fields && draft" class="danger">{{ mappingError(item.config.fields,i,referenceType(draft,item.config.input),item.type==='parameterExtractor') }}</small>
                 <button @click="item.config.fields?.splice(i,1)">移除字段</button>
               </div>
-              <button :disabled="(item.config.fields?.length??0)>=32" @click="(item.config.fields??=[]).push(newMapping())">添加字段</button>
+              <button :disabled="(item.config.fields?.length??0)>=32" @click="(item.config.fields??=[]).push(newMapping(item.type==='parameterExtractor'))">添加字段</button>
             </template>
             <template v-else-if="item.type==='templateTransform'">
               <label>转换模板<textarea v-model="item.config.template" rows="6" placeholder="输入文本，或插入上游变量"/></label>
               <button class="plain link" @click="pick($event)">＋ 插入变量</button>
               <small>输出为文本，对象和数组按 JSON 格式显示。</small>
             </template>
-            <label v-else>输出模板<textarea v-model="item.config.output"/></label>
+            <label v-else-if="item.type==='end'">输出模板<textarea v-model="item.config.output"/></label>
             <button v-if="item.type==='end'" class="plain link" @click="pick($event)">＋ 插入变量</button>
           </template>
 

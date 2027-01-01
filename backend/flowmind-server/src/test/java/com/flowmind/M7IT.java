@@ -91,6 +91,93 @@ class M7IT {
 
     @org.springframework.boot.test.web.server.LocalServerPort int port;
 
+    @Test void m104UsageProjectionAndStreaming() throws Exception {
+        var c=ParameterExtractorTest.canvas(id);
+        var config=(ObjectNode)c.at("/nodes/1/config");
+        ((ArrayNode)config.get("fields")).addObject().put("name","secret").put("type","string")
+                .put("description","测试脱敏").put("required",false);
+        String raw="{\"device\":\"投影仪\",\"quantity\":2,\"durationDays\":3,\"secret\":\"private-marker\",\"extra\":\"hidden\"}";
+        when(gateway.stream(eq(endpoint),anyString(),contains("设备名称"),isNull(),isNull(),any())).thenAnswer(call->{
+            Consumer<String> sink=call.getArgument(5);
+            sink.accept(raw);
+            return new ModelGateway.Completion(raw,"unknown".equals(call.getArgument(1))?null:7);
+        });
+        String q="借两台投影仪，用三天";
+        var debug=mvc.perform(body(path+"/debug/run",Map.of("canvasVersion",0,"canvas",c,"inputs",Map.of("q",q))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        debug.getAsyncResult(10000);
+        var events=mvc.perform(asyncDispatch(debug)).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(events.contains("\"durationDays\":3") && events.contains("\"secret\":\"******\""),events);
+        assertFalse(events.contains("private-marker") || events.contains("hidden") || events.contains("textChunk"));
+        assertEquals(draft,request(get(path+"/canvas"),200).at("/data/canvas"));
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",c))),200);
+        String key=publish(1,200).required("apiKey").asText();
+        var answer=request(ask(key,"blocking",q),200);
+        assertEquals("投影仪 × 2",answer.at("/data/answer").asText());
+        var detail=request(get("/api/v1/logs/traces/"+answer.required("traceId").asText()),200).path("data");
+        assertEquals(7,detail.at("/nodes/1/totalTokens").asInt());
+        String frames=stream(key,q);
+        assertTrue(frames.contains("投影仪 × 2") && frames.contains("durationMs") && frames.contains("traceId"));
+        assertFalse(frames.contains("textChunk") || frames.contains("private-marker") || frames.contains("extra"));
+        assertEquals(3,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=7",Integer.class,id));
+
+        // Only a directly referenced ordinary LLM can emit public chunks.
+        var llm=draft.at("/nodes/1").deepCopy();
+        ((ObjectNode)llm).put("id","reply");
+        ((ObjectNode)llm.get("config")).put("prompt","{{m.device}}");
+        ((ArrayNode)c.get("nodes")).add(llm);
+        ((ObjectNode)c.at("/nodes/2/config")).put("output","{{reply.text}}");
+        ((ObjectNode)c.at("/edges/1")).put("target","reply");
+        ((ArrayNode)c.get("edges")).addObject().put("id","c").put("source","reply").put("target","e")
+                .put("sourcePort","output").put("targetPort","input");
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",1,"canvas",c))),200);
+        publish(2,200);
+        frames=stream(key,q);
+        assertTrue(frames.contains("event:textChunk") && frames.contains("投影仪") && !frames.contains("private-marker"));
+        stream(key,"unknown");
+        assertEquals(1,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=10",Integer.class,id));
+        assertEquals(1,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens is null",Integer.class,id));
+    }
+
+    @Test void m104BindingIdentityRemindersAndReplacement() throws Exception {
+        var c=ParameterExtractorTest.canvas(id);
+        String url=path+"/canvas";
+        db.update("update model_config set disable_at=now()+interval '2 days' where id=?",id);
+        request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",0,"canvas",c))),400);
+        db.update("update model_config set disable_at=null where id=?",id);
+        request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",0,"canvas",c))),200);
+        publish(1,200);
+        assertEquals(2,db.queryForObject("select count(*) from model_reference where model_id=? and source in ('DRAFT','LIVE')",Integer.class,id));
+        db.update("update model_config set plan_version=plan_version+1,disable_at=now()+interval '2 days' where id=?",id);
+        assertEquals(1,db.queryForObject("select count(*) from user_notice where recipient_id=? and body like '%线上%' and body like '%草稿%'",Integer.class,id));
+        db.update("insert into model_reminder(model_id,plan_version,due_at) select id,plan_version,now()-interval '1 minute' from model_config where id=?",id);
+        String deliver="select deliver_model_reminder(model_id,plan_version,due_at) from model_reminder where model_id=?";
+        assertTrue(db.queryForObject(deliver,Boolean.class,id));
+        assertFalse(db.queryForObject(deliver,Boolean.class,id));
+        ((ObjectNode)c.at("/nodes/1/config")).put("input","需求 {{s.q}}");
+        request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",1,"canvas",c))),200);
+        assertEquals(1,publish(2,200).path("warnings").size());
+        long target=IdWorker.getId();
+        db.update("""
+            insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,timeout_ms,created_by)
+            values(?,?,'CHAT','test','https://mock.invalid','unused','test',5000,?)
+            """,target,"target"+target,id);
+        String base="/api/v1/apps/model-replacements/";
+        assertEquals("m",request(body(base+"preview",Map.of("appIds",List.of())),200).at("/data/0/nodes/0/nodeId").asText());
+        var batch=Map.of("sourceId",""+id,"targetId",""+target,"applications",
+                List.of(Map.of("appId",""+id,"canvasVersion",2,"nodeIds",List.of("m"))));
+        assertTrue(request(body(base+"apply",batch),200).at("/data/0/success").asBoolean());
+        ((ObjectNode)c.at("/nodes/1/config")).put("modelId",""+target);
+        assertEquals(c,request(get(url),200).at("/data/canvas"));
+        publish(3,200);
+        assertEquals(2,db.queryForObject("select count(*) from model_reference where model_id=? and source='HISTORY'",Integer.class,id));
+        db.update("update model_config set disable_at=now()-interval '1 minute' where id=?",id);
+        request(body(path+"/rollback",Map.of("releaseVersion",1)),409);
+        verifyNoInteractions(gateway);
+    }
+
     @Test void m103ParseTemporaryDraftAndPublishedSnapshot() throws Exception {
         ObjectNode canvas=M6Test.order();
         // Reuse the two branches and merge, placing the parser before the condition.

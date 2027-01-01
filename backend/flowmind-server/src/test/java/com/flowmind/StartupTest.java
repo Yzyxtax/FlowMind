@@ -151,8 +151,9 @@ class StartupTest {
         assertTrue(schemas.at("/Notice/properties").has("targets"));
         assertTrue(schemas.at("/Impact/properties").has("references"));
         assertTrue(schemas.at("/Canvas/properties").has("viewport"));
-        for(String token:java.util.List.of("jsonParse","config.input","config.fields","templateTransform","config.template","ifElse","variableAggregator","edgeId","httpRequest"))
+        for(String token:java.util.List.of("parameterExtractor","config.modelId","description","jsonParse","config.input","config.fields","templateTransform","config.template","ifElse","variableAggregator","edgeId","httpRequest"))
             assertTrue(schemas.at("/Canvas/properties/nodes/description").asText().contains(token));
+        assertTrue(schemas.at("/Canvas/properties/edges/description").asText().contains("parameterExtractor"));
         assertTrue(schemas.at("/Canvas/properties/edges/description").asText().contains("sourcePort"));
         assertTrue(schemas.at("/NodeTrace/properties/status/enum").toString().contains("SKIPPED"));
         assertTrue(schemas.at("/Credentials/properties/password/writeOnly").asBoolean());

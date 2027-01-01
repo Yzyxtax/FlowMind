@@ -18,7 +18,7 @@ public final class GraphCompiler {
 
     public GraphCompiler() {
         this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of(),
-                "templateTransform",Set.of("output"),"jsonParse",Set.of("output"),
+                "templateTransform",Set.of("output"),"jsonParse",Set.of("output"),"parameterExtractor",Set.of("output"),
                 "ifElse",Set.of("true","false"),"httpRequest",Set.of("output"),"variableAggregator",Set.of("output")));
     }
 
@@ -113,9 +113,11 @@ public final class GraphCompiler {
                 fields.put(id+".chunks","array");
                 fields.put(id+".count","number");
             }
-            if (type.equals("llm")) {
+            if (type.equals("llm") || type.equals("parameterExtractor")) {
                 String model=required(config,"modelId");
                 check(model.matches("[1-9][0-9]{0,18}") && (model.length()<19 || model.compareTo("9223372036854775807")<=0),id+".modelId");
+            }
+            if (type.equals("llm")) {
                 var temp=config.path("temperature");
                 var limit=config.path("maxTokens");
                 check(!config.has("temperature") || temp.isNumber() && temp.doubleValue()>=0 && temp.doubleValue()<=2,id+".temperature");
@@ -180,6 +182,12 @@ public final class GraphCompiler {
                 String root=input.kind(fields);
                 check(input.reference() && Set.of("string","object","array","any").contains(root),key);
                 templates.put("input",input);
+            }
+            if (type.equals("parameterExtractor")) {
+                templates.put("input",parse(required(config,"input"),fields,id+".config.input"));
+            }
+            if (type.equals("jsonParse") || type.equals("parameterExtractor")) {
+                String root=templates.get("input").kind(fields);
                 var mappings=config.path("fields");
                 check(mappings.isArray() && mappings.size()>=1 && mappings.size()<=32,id+".config.fields");
                 int row=0;
@@ -191,10 +199,15 @@ public final class GraphCompiler {
                             && !fields.containsKey(id+"."+name),at+".name");
                     check(kind!=null && TYPES.containsKey(kind),at+".type");
                     check(mapping.path("required").isBoolean(),at+".required");
-                    String path=mapping.path("path").textValue();
-                    check(path!=null && JSON_PATH.matcher(path).matches(),at+".path");
-                    check(!root.equals("array") || path.startsWith("["),at+".path");
-                    check(!root.equals("object") || !path.startsWith("["),at+".path");
+                    if (type.equals("parameterExtractor")) {
+                        String description=mapping.path("description").textValue();
+                        check(description!=null && !description.isBlank() && description.length()<=256,at+".description");
+                    } else {
+                        String path=mapping.path("path").textValue();
+                        check(path!=null && JSON_PATH.matcher(path).matches(),at+".path");
+                        check(!root.equals("array") || path.startsWith("["),at+".path");
+                        check(!root.equals("object") || !path.startsWith("["),at+".path");
+                    }
                     fields.put(id+"."+name,kind);
                 }
             }

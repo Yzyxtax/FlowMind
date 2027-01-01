@@ -34,14 +34,19 @@ final class CanvasChecks {
                     and m.enabled and (m.disable_at is null or m.disable_at>clock_timestamp()) for share
                     """,Long.class,kb,owner).isEmpty()) throw new Failure(40001,"请选择本人可用的知识库");
         }
+        for (var node:c.path("nodes")) {
+            var model=node.at("/config/modelId");
+            if ("parameterExtractor".equals(node.path("type").asText()) && !model.isMissingNode() && !model.isTextual())
+                throw new Failure(40001,"提取器模型 ID 须为字符串");
+        }
         var changes=db.queryForList("""
                 select distinct n #>> '{config,modelId}' as model
                 from jsonb_array_elements(?::jsonb) n
-                where n->>'type'='llm'
+                where n->>'type' in ('llm','parameterExtractor')
                   and n #>> '{config,modelId}' is not null and n #>> '{config,modelId}' <> ''
                   and not exists (
                     select from jsonb_array_elements(?::jsonb->'nodes') old
-                    where old->>'type'='llm' and old->>'id'=n->>'id'
+                    where old->>'type'=n->>'type' and old->>'id'=n->>'id'
                     and old #> '{config,modelId}'=n #> '{config,modelId}')
                 order by model
                 """,String.class,c.get("nodes").toString(),saved);
