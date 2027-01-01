@@ -87,6 +87,27 @@ class M7IT {
 
     @org.springframework.boot.test.web.server.LocalServerPort int port;
 
+    @Test void m102TemplateDraftAndPublishedCallsRenderWithoutModel() throws Exception {
+        ((ObjectNode)draft.at("/nodes/1")).put("type","templateTransform")
+                .putObject("config").put("template","收到 {{s.q}}");
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",draft))),200);
+        assertEquals(draft,request(get(path+"/canvas"),200).at("/data/canvas"));
+        var debug=mvc.perform(body(path+"/debug/run",Map.of("canvasVersion",1,"inputs",Map.of("q","调试"))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        debug.getAsyncResult(10000);
+        String events=mvc.perform(asyncDispatch(debug)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(events.contains("收到 调试") && events.contains("event:workflowFinished"));
+        assertFalse(events.contains("event:textChunk"));
+        String key=publish(1,200).required("apiKey").asText();
+        assertEquals("收到 {{s.q}}",request(ask(key,"blocking","{{s.q}}"),200).at("/data/answer").asText());
+        var frames=stream(key);
+        assertTrue(frames.contains("event:workflowFinished") && frames.contains("收到 hi"));
+        assertFalse(frames.contains("event:textChunk"));
+        verifyNoInteractions(gateway);
+    }
+
     @Test void responseDeclaresUtf8ForLegacyClients() throws Exception {
         String key=publish(0,200).required("apiKey").asText();
         String text="工作流中文测试";

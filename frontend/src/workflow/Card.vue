@@ -20,6 +20,7 @@ const summary=computed(()=>{
   const {type,config:k}=item.value
   switch(type){
     case 'start':return k.variables?.map(v=>v.name).join('、')||'未设置输入'
+    case 'templateTransform':return k.template?.trim()?'文本输出 · text':'请填写转换模板'
     case 'end':return '最终回答'
     case 'knowledgeRetrieval':return k.kbId?'知识检索 · Top '+(k.topK??5):'请选择知识库'
     case 'llm':return k.modelId?'大语言模型 · '+(k.maxTokens??'默认')+' Token':'请选择模型'
@@ -41,7 +42,7 @@ const summary=computed(()=>{
 .card{position:relative;background:white;border:1px solid #ced6e5;border-radius:13px;box-shadow:0 3px 9px #19243a0c;padding:12px;height:100%;box-sizing:border-box;cursor:move;user-select:none}
 .card div{display:flex;align-items:center;gap:9px}
 i{display:grid;place-items:center;width:31px;height:31px;flex:none;border-radius:9px;background:#5148d9;color:white;font:600 16px Segoe UI}
-.start i{background:#16977f}.knowledgeRetrieval i{background:#3676dc}.ifElse i{background:#bc731a}.httpRequest i{background:#167caa}.variableAggregator i{background:#9560cd}.end i{background:#344966}
+.templateTransform i{background:#0c827c}.start i{background:#16977f}.knowledgeRetrieval i{background:#3676dc}.ifElse i{background:#bc731a}.httpRequest i{background:#167caa}.variableAggregator i{background:#9560cd}.end i{background:#344966}
 b,small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ifElse{padding-right:30px}.branch{position:absolute;right:10px;top:14px;line-height:31px;font-size:11px;color:#647187}
 .selected{outline:2px solid #5148d9;box-shadow:0 0 0 6px #5148d916}
