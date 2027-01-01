@@ -34,7 +34,7 @@ public class DebugController {
         this.db=db;
         this.engine=new Workflow(beans);
         if (!beans.stream().map(b->b.getClass().getAnnotation(Workflow.NodeType.class).value()).toList()
-                .containsAll(List.of("templateTransform","jsonParse","ifElse","variableAggregator","httpRequest","knowledgeRetrieval")))
+                .containsAll(List.of("templateTransform","jsonParse","parameterExtractor","ifElse","variableAggregator","httpRequest","knowledgeRetrieval")))
             throw new IllegalStateException("缺少内置节点");
         this.json=json;
     }

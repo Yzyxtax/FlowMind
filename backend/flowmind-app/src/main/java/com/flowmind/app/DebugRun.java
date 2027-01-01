@@ -157,7 +157,7 @@ final class DebugRun implements Workflow.Listener {
     public synchronized void finished(Step s,String status,long ms,ObjectNode values,String code) {
         if (terminal) throw new CancellationException();
         record(s,status,ms,code);
-        if (s.type().equals("llm") && !status.equals("SKIPPED")) {
+        if ((s.type().equals("llm") || s.type().equals("parameterExtractor")) && !status.equals("SKIPPED")) {
             if (values!=null && values.path("usage").hasNonNull("totalTokens")) {
                 hasUsage=true;
                 tokens+=values.path("usage").path("totalTokens").longValue();
@@ -173,7 +173,8 @@ final class DebugRun implements Workflow.Listener {
         data.put("durationMs",ms);
         if (values!=null) {
             var safe=values.deepCopy();
-            if (s.type().equals("start") || s.type().equals("jsonParse") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
+            if (s.type().equals("parameterExtractor")) safe.remove("usage");
+            if (s.type().equals("parameterExtractor") || s.type().equals("start") || s.type().equals("jsonParse") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
                 redact(safe);
             // Retain only structural metadata. Arbitrary prompt and HTTP text can contain credentials.
             var metadata=safe.objectNode();

@@ -290,3 +290,60 @@ it('M10-3 从数据处理添加解析节点，保留字段类型、必填开关�
     expect(node.config).toEqual({input:'{{start.query}}',fields:[{name:'stock',path:'items[0].n',type:'number',required:false}]})
   }finally{app.unmount();root.remove()}
 })
+
+it('M10-4 校验模型、提取描述和动态输出引用',()=>{
+  const c=structuredClone(sample) as Canvas
+  const node=c.nodes[1]
+  node.type='parameterExtractor'
+  const f={name:'quantity',description:'台数',type:'number',required:true}
+  node.config={modelId:'1',input:'需求 {{start.query}}',fields:[f]}
+  c.nodes[2].config.output='数量 {{reply.quantity}}'
+  expect(checkDraft(c)).toEqual([])
+  expect(upstream(c,'end')).toContain('{{reply.quantity}}')
+  expect(upstream(c,'end')).not.toContain('{{reply.usage}}')
+  for(const modelId of ['0','','-1','9223372036854775808']){
+    node.config.modelId=modelId
+    expect(checkDraft(c)[0].id).toBe('reply')
+  }
+  node.config.modelId='1'
+  for(const description of [' ','a'.repeat(257)]){
+    f.description=description
+    expect(checkDraft(c)[0].message).toContain('第 1 行')
+  }
+  f.description='台数'
+  f.name='qty'
+  expect(checkDraft(c)[0].id).toBe('end')
+  node.config.fields=[f,{...f}]
+  expect(checkDraft(c)[0].message).toContain('第 2 行')
+})
+
+it('M10-4 智能处理添加参数提取器并保存模型及描述',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:sample,canvasVersion:1})
+    .mockResolvedValueOnce([{type:'CHAT',isDefault:true,id:'7',name:'模拟模型'}]).mockResolvedValueOnce({canvasVersion:2})
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  app.mount(root)
+  document.body.append(root)
+  const click=(s:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(s))!.click()
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
+    click('参数提取器')
+    await nextTick()
+    expect(root.textContent).toContain('可能计费')
+    expect(root.textContent).toContain('模拟模型')
+    const fill=(selector:string,value:string)=>{
+      const field=root.querySelector<HTMLInputElement>('fieldset '+selector)!
+      field.value=value
+      field.dispatchEvent(new Event('input'))
+    }
+    fill('textarea[rows="4"]','{{start.query}}')
+    fill('textarea[maxlength="256"]','设备名称')
+    fill('input[maxlength="64"]','device')
+    await nextTick()
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('已保存 v2'))
+    const node=api.mock.calls[2][2].canvas.nodes[3]
+    expect(node.type).toBe('parameterExtractor')
+    expect(node.config).toEqual({modelId:'7',input:'{{start.query}}',fields:[{name:'device',description:'设备名称',type:'string',required:true}]})
+  }finally{app.unmount();root.remove()}
+})

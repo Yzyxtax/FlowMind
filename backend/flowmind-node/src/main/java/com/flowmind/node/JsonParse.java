@@ -24,7 +24,7 @@ public final class JsonParse implements Executor {
         var root=document(args.get("input"));
         var result=args.objectNode();
         for (var field:step.config().get("fields")) {
-            String name=field.get("name").asText(),type=field.get("type").asText();
+            String name=field.get("name").asText();
             var value=root;
             for (String key:field.get("path").asText().replace("[",".").replace("]","").split("\\.")) {
                 if (key.isEmpty()) continue; // root array
@@ -34,18 +34,23 @@ public final class JsonParse implements Executor {
                 value=index?value.path(Integer.parseInt(key)):value.path(key);
                 if (value.isMissingNode()) break;
             }
-            if (value.isMissingNode()) {
-                if (!field.get("required").booleanValue()) continue;
-                throw new Problem("JSON_REQUIRED","缺少必填字段 "+name);
-            }
-            if (value.isNull()) throw new Problem("JSON_NULL","字段 "+name+" 为 null");
-            if (!GraphCompiler.matches(value,type)) throw new Problem("JSON_TYPE","字段 "+name+" 应为 "+type);
-            result.set(name,value);
+            addField(result,field,value);
         }
         return new Output(result);
     }
 
-    private static JsonNode document(JsonNode input) {
+    static void addField(ObjectNode result,JsonNode field,JsonNode value) {
+        String name=field.get("name").asText(),type=field.get("type").asText();
+        if (value.isMissingNode()) {
+            if (!field.get("required").booleanValue()) return;
+            throw new Problem("JSON_REQUIRED","缺少必填字段 "+name);
+        }
+        if (value.isNull()) throw new Problem("JSON_NULL","字段 "+name+" 为 null");
+        if (!GraphCompiler.matches(value,type)) throw new Problem("JSON_TYPE","字段 "+name+" 应为 "+type);
+        result.set(name,value);
+    }
+
+    static JsonNode document(JsonNode input) {
         try {
             if (input.isTextual()) {
                 String text=input.textValue();
