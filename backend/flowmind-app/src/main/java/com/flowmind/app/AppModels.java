@@ -22,7 +22,7 @@ public final class AppModels {
             """)
     public record Canvas(
             @Schema(description = "画布协议版本", allowableValues = "1.0") String schemaVersion,
-            @Schema(description = "节点含 id、type、name、position、config。templateTransform 要求 config.template 为非空白字符串，变量仅渲染一次，输出 text 为字符串，最多 1048576 个 UTF-16 代码单元。ifElse 使用 left、operator（eq/ne/gt/gte/lt/lte）、right。httpRequest 使用 method（GET/POST）、精确允许的 HTTPS url、可选 query 对象、静态 headers（Accept、Accept-Language、Content-Type 仅 application/json）、POST JSON body。variableAggregator 的 candidates 按顺序逐入边配置 edgeId 和完整引用 value。业务 ID 为字符串。") List<Map<String,Object>> nodes,
+            @Schema(description = "节点含 id、type、name、position、config。jsonParse 的 config.input 为单个完整上游引用，接收 JSON 文本、对象或数组（最多 1 MiB、32 层）。config.fields 含 1～32 项，必填 path（标识符和数组下标，最多 32 段）、name（唯一输出标识符，最多 64 位，保留 usage、__proto__、constructor、prototype）、type（string/number/boolean/object/array）、required（布尔）。可选缺失省略，null 或类型不符失败。templateTransform 要求 config.template 为非空白字符串，变量仅渲染一次，输出 text 为字符串，最多 1048576 个 UTF-16 代码单元。ifElse 使用 left、operator（eq/ne/gt/gte/lt/lte）、right。httpRequest 使用 method（GET/POST）、精确允许的 HTTPS url、可选 query 对象、静态 headers（Accept、Accept-Language、Content-Type 仅 application/json）、POST JSON body。variableAggregator 的 candidates 按顺序逐入边配置 edgeId 和完整引用 value。业务 ID 为字符串。") List<Map<String,Object>> nodes,
             @Schema(description = "连线含 id、source、sourcePort（ifElse 分别为 true、false，其余为 output）、target、targetPort（input）。仅聚合允许多入边。") List<Map<String,Object>> edges,
             @Schema(description = "视口位置 x、y 和缩放比例 zoom") Map<String,Object> viewport) {}
 

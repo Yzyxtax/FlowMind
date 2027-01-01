@@ -18,7 +18,7 @@ public final class GraphCompiler {
 
     public GraphCompiler() {
         this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of(),
-                "templateTransform",Set.of("output"),
+                "templateTransform",Set.of("output"),"jsonParse",Set.of("output"),
                 "ifElse",Set.of("true","false"),"httpRequest",Set.of("output"),"variableAggregator",Set.of("output")));
     }
 
@@ -173,6 +173,31 @@ public final class GraphCompiler {
                 fields.put(id+".status","number");
                 fields.put(id+".body","any");
             }
+            if (type.equals("jsonParse")) {
+                String key=id+".config.input";
+                check(config.path("input").isTextual(),key);
+                var input=parse(config.get("input").textValue(),fields,key,true);
+                String root=input.kind(fields);
+                check(input.reference() && Set.of("string","object","array","any").contains(root),key);
+                templates.put("input",input);
+                var mappings=config.path("fields");
+                check(mappings.isArray() && mappings.size()>=1 && mappings.size()<=32,id+".config.fields");
+                int row=0;
+                for (var mapping:mappings) {
+                    String at=id+".config.fields["+(row++)+"]";
+                    String name=mapping.path("name").textValue(),kind=mapping.path("type").textValue();
+                    check(name!=null && name.length()<=64 && name.matches(ID)
+                            && !Set.of("usage","__proto__","constructor","prototype").contains(name)
+                            && !fields.containsKey(id+"."+name),at+".name");
+                    check(kind!=null && TYPES.containsKey(kind),at+".type");
+                    check(mapping.path("required").isBoolean(),at+".required");
+                    String path=mapping.path("path").textValue();
+                    check(path!=null && JSON_PATH.matcher(path).matches(),at+".path");
+                    check(!root.equals("array") || path.startsWith("["),at+".path");
+                    check(!root.equals("object") || !path.startsWith("["),at+".path");
+                    fields.put(id+"."+name,kind);
+                }
+            }
             if (type.equals("templateTransform")) {
                 String field=id+".config.template";
                 var template=config.path("template");
@@ -237,7 +262,10 @@ public final class GraphCompiler {
         }
     }
 
-    private static boolean matches(JsonNode value,String type) {
+    private static final String INDEX="\\[[0-9]{1,9}\\]";
+    private static final Pattern JSON_PATH=Pattern.compile("(?:"+ID+"|"+INDEX+")(?:\\."+ID+"|"+INDEX+"){0,31}");
+
+    public static boolean matches(JsonNode value,String type) {
         return value.getNodeType().name().equals(TYPES.get(type));
     }
 

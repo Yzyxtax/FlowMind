@@ -173,7 +173,7 @@ final class DebugRun implements Workflow.Listener {
         data.put("durationMs",ms);
         if (values!=null) {
             var safe=values.deepCopy();
-            if (s.type().equals("start") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
+            if (s.type().equals("start") || s.type().equals("jsonParse") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
                 redact(safe);
             // Retain only structural metadata. Arbitrary prompt and HTTP text can contain credentials.
             var metadata=safe.objectNode();
