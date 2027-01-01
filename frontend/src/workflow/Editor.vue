@@ -4,7 +4,7 @@ defineOptions({name:'WorkflowEditor'})
 import {computed,onMounted,onUnmounted,ref,watch,toRaw} from 'vue'
 import {ElMessage} from 'element-plus'
 import {useWire} from './wire'
-import {groups,icons,checkDraft,matchesType,type Variable,outputs} from './canvas'
+import {groups,icons,checkDraft,matchesType,type Variable,outputNames,referenceType,newMapping,fieldTypes,mappingError} from './canvas'
 import {Graph} from '@antv/x6'
 import {register} from '@antv/x6-vue-shape'
 import RunResults from './RunResults.vue'
@@ -106,6 +106,7 @@ function add(type:Item['type'],event?:DragEvent){
   if(!event)while(nodes.some(n=>Math.abs(n.position().x-point.x)<200&&Math.abs(n.position().y-point.y)<105))point.y+=124
   const config:Item['config']=type==='start'?{variables:[{name:'query',type:'string',required:true}]}:
     type==='ifElse'?{left:'',operator:'ne',right:''}:type==='variableAggregator'?{candidates:[]}:
+    type==='jsonParse'?{input:'',fields:[newMapping()]}:
     type==='templateTransform'?{template:''}:
     type==='httpRequest'?{method:'GET',url:''}:
     type==='knowledgeRetrieval'?{query:'',topK:5}:type==='end'?{output:''}:{modelId:models.value.find(m=>m.isDefault)?.id,prompt:'',maxTokens:512}
@@ -153,10 +154,10 @@ const choices=computed(()=>{
   const c=draft.value
   if(!c)return []
   return upstream(c,store.selected,scopeEdge.value||undefined).map(value=>{
-    const [id,key]=value.slice(2,-2).split('.')
+    const [id]=value.slice(2,-2).split('.')
     const n=c.nodes.find(n=>n.id===id)!
-    const kinds:Record<string,string>={text:'string',chunks:'array',count:'number',conditionResult:'boolean',status:'number'}
-    return {value,name:n.name,kind:n.type==='start'?n.config.variables?.find(v=>v.name===key)?.type:kinds[key]??'动态类型'}
+    const kind=referenceType(c,value)
+    return {value,name:n.name,kind:kind==='any'?'动态类型':kind}
   }).filter(o=>(o.name+o.value).toLowerCase().includes(filter.value.trim().toLowerCase()))
 })
 function pick(e:Event,edgeId=''){
@@ -548,6 +549,21 @@ onUnmounted(()=>{
               </details>
               <p v-if="!validParams(item.config)">温度须在 0–2，Token 数须为正整数。</p>
             </template>
+            <template v-else-if="item.type==='jsonParse'">
+              <label>JSON 输入<input v-model="item.config.input" placeholder="单个完整变量引用"></label>
+              <button class="plain link" @click="pick($event)">选择变量</button>
+              <small>支持文本、对象或数组，最多 1 MiB、32 层。可选路径缺失时省略，值为 null 时失败。</small>
+              <div v-for="(f,i) in item.config.fields" :key="i">
+                <strong>字段 {{ i+1 }}</strong>
+                <label>路径<input v-model="f.path" placeholder="items[0].stock"></label>
+                <label>输出名<input v-model="f.name" placeholder="stock" maxlength="64"></label>
+                <label>类型<select v-model="f.type"><option v-for="t in fieldTypes" :key="t">{{ t }}</option></select></label>
+                <label><input v-model="f.required" type="checkbox">必填</label>
+                <small v-if="item.config.fields && draft" class="danger">{{ mappingError(item.config.fields,i,referenceType(draft,item.config.input)) }}</small>
+                <button @click="item.config.fields?.splice(i,1)">移除字段</button>
+              </div>
+              <button :disabled="(item.config.fields?.length??0)>=32" @click="(item.config.fields??=[]).push(newMapping())">添加字段</button>
+            </template>
             <template v-else-if="item.type==='templateTransform'">
               <label>转换模板<textarea v-model="item.config.template" rows="6" placeholder="输入文本，或插入上游变量"/></label>
               <button class="plain link" @click="pick($event)">＋ 插入变量</button>
@@ -558,7 +574,7 @@ onUnmounted(()=>{
           </template>
 
           <small v-if="item.type!=='end'">输出变量</small>
-          <span class="link">{{ (item.type==='start'?item.config.variables?.map(v=>v.name):outputs[item.type])?.join(' · ') }}</span>
+          <span class="link">{{ outputNames(item).join(' · ') }}</span>
         </fieldset>
         <template v-else>
           <div v-for="edge in draft?.edges.filter(e=>e.id===store.selected)" :key="edge.id">

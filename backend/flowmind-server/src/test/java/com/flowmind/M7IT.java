@@ -76,7 +76,11 @@ class M7IT {
     }
 
     String stream(String key) throws Exception {
-        var req=mvc.perform(ask(key,"streaming","hi")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        return stream(key,"hi");
+    }
+
+    String stream(String key,String input) throws Exception {
+        var req=mvc.perform(ask(key,"streaming",input)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
         req.getAsyncResult(10000);
         String frames=mvc.perform(asyncDispatch(req)).andExpect(status().isOk()).andReturn().getResponse()
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
@@ -86,6 +90,41 @@ class M7IT {
     }
 
     @org.springframework.boot.test.web.server.LocalServerPort int port;
+
+    @Test void m103ParseTemporaryDraftAndPublishedSnapshot() throws Exception {
+        ObjectNode canvas=M6Test.order();
+        // Reuse the two branches and merge, placing the parser before the condition.
+        ((ObjectNode)canvas.at("/nodes/0/config/variables/0")).put("name","q");
+        ((ObjectNode)canvas.at("/nodes/1/config")).put("left","{{lookup.stock}}").put("operator","gt").put("right",0);
+        ((ObjectNode)canvas.at("/nodes/2")).put("type","jsonParse").putObject("config").put("input","{{start.q}}")
+                .putArray("fields").addObject().put("path","[0].stock").put("name","stock").put("type","number").put("required",true);
+        ((com.fasterxml.jackson.databind.node.ArrayNode)canvas.at("/nodes/2/config/fields")).addObject()
+                .put("path","[0].stock").put("name","secret").put("type","number").put("required",false);
+        ((ObjectNode)canvas.at("/nodes/3")).put("type","templateTransform").putObject("config").put("template","库存 {{lookup.stock}}");
+        ((ObjectNode)canvas.at("/nodes/4")).put("type","templateTransform").putObject("config").put("template","缺货");
+        ((ObjectNode)canvas.at("/edges/0")).put("target","lookup");
+        ((ObjectNode)canvas.at("/edges/1")).put("target","answer");
+        ((ObjectNode)canvas.at("/edges/3")).put("target","check");
+        String input="[{\"stock\":2}]";
+        var debug=mvc.perform(body(path+"/debug/run",Map.of("canvasVersion",0,"canvas",canvas,"inputs",Map.of("q",input))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        debug.getAsyncResult(10000);
+        String events=mvc.perform(asyncDispatch(debug)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(events.contains("库存 2") && events.contains("event:workflowFinished"),events);
+        assertTrue(events.contains("\"secret\":\"******\""),events);
+        assertEquals(draft,request(get(path+"/canvas"),200).at("/data/canvas"));
+        assertTrue(request(get("/api/v1/logs").param("appId",Long.toString(id)),200).at("/data/0/debugLocal").asBoolean());
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",canvas))),200);
+        assertEquals(canvas,request(get(path+"/canvas"),200).at("/data/canvas"));
+        String key=publish(1,200).required("apiKey").asText();
+        assertEquals("缺货",request(ask(key,"blocking","[{\"stock\":0}]"),200).at("/data/answer").asText());
+        String frames=stream(key,input);
+        assertTrue(frames.contains("库存 2") && frames.contains("event:workflowFinished"));
+        assertFalse(frames.contains("event:textChunk"));
+        verifyNoInteractions(gateway);
+    }
 
     @Test void m102TemplateDraftAndPublishedCallsRenderWithoutModel() throws Exception {
         ((ObjectNode)draft.at("/nodes/1")).put("type","templateTransform")

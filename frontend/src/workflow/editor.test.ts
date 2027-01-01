@@ -213,3 +213,80 @@ it('M10-2a 恢复视口消除未保存标记，冲突取消后仍可试运行当
     expect(api).toHaveBeenCalledTimes(4)
   }finally{app.unmount();confirm.mockRestore();vi.unstubAllGlobals()}
 })
+
+it('M10-3 校验解析输入、字段及下游引用，重命名不自动改接',()=>{
+  const c=structuredClone(sample) as Canvas
+  const parse=c.nodes[1]
+  parse.type='jsonParse'
+  const f={name:'stock',path:'[0].items[1].stock',type:'number',required:true}
+  parse.config={input:'{{start.query}}',fields:[f]}
+  c.nodes[2].config.output='库存 {{reply.stock}}'
+  expect(checkDraft(c)).toEqual([])
+  expect(upstream(c,'end')).toContain('{{reply.stock}}')
+  for(const output of ['{{reply.stock}}','库存 {{reply.stock.n}}']){
+    c.nodes[2].config.output=output
+    expect(checkDraft(c)[0].id).toBe('end')
+  }
+  c.nodes[2].config.output='库存 {{reply.stock}}'
+  expect(shape(parse).ports.items.map(p=>p.id)).toEqual(['input','output'])
+  for(const bad of ['{{reply.stock}}','前缀{{start.query}}','{{start.query}}{{start.query}}']){
+    parse.config.input=bad
+    expect(checkDraft(c)[0].id).toBe('reply')
+  }
+  parse.config.input='{{start.query}}'
+  for(const path of ['a..b','[1234567890]','$.x','a[*]','a'+'.b'.repeat(32)]){
+    parse.config.fields=[{...f,path}]
+    expect(checkDraft(c)[0].message).toContain('第 1 行')
+  }
+  for(const name of ['stock','usage','constructor','__proto__','prototype','a'.repeat(65)]){
+    parse.config.fields=[f,{...f,name}]
+    expect(checkDraft(c)[0].message).toContain('第 2 行')
+  }
+  parse.config.fields=[{...f,name:'qty'}]
+  expect(checkDraft(c)[0].id).toBe('end')
+  expect(c.nodes[2].config.output).toBe('库存 {{reply.stock}}')
+  parse.config.fields=[]
+  expect(checkDraft(c).map(i=>i.id)).toEqual(['reply','end'])
+})
+
+it('M10-3 从数据处理添加解析节点，保留字段类型、必填开关和路径',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:sample,canvasVersion:1})
+    .mockResolvedValueOnce([]).mockResolvedValueOnce({canvasVersion:2})
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  app.mount(root)
+  const click=(text:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(text))!.click()
+  document.body.append(root)
+  const fill=(placeholder:string,value:string)=>{
+    const input=root.querySelector<HTMLInputElement>('input[placeholder="'+placeholder+'"]')!
+    input.value=value
+    input.dispatchEvent(new Event('input'))
+  }
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
+    click('JSON 解析')
+    await nextTick()
+    fill('单个完整变量引用','{{start.query}}')
+    fill('items[0].stock','items[0].n')
+    fill('stock','stock')
+    const select=root.querySelector<HTMLSelectElement>('fieldset select')!
+    select.value='number'
+    select.dispatchEvent(new Event('change'))
+    const required=root.querySelector<HTMLInputElement>('fieldset input[type="checkbox"]')!
+    expect(required.checked).toBe(true)
+    required.click()
+    await nextTick()
+    expect(required.checked).toBe(false)
+    click('添加字段')
+    await nextTick()
+    expect(root.textContent).toContain('字段 2')
+    const buttons=root.querySelectorAll<HTMLButtonElement>('fieldset button')
+    Array.from(buttons).filter(b=>b.textContent==='移除字段')[1].click()
+    await nextTick()
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('已保存 v2'))
+    const node=api.mock.calls[2][2].canvas.nodes[3]
+    expect(node.type).toBe('jsonParse')
+    expect(node.config).toEqual({input:'{{start.query}}',fields:[{name:'stock',path:'items[0].n',type:'number',required:false}]})
+  }finally{app.unmount();root.remove()}
+})
