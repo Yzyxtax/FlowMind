@@ -17,7 +17,7 @@ try {
         FLOWMIND_ADMIN_PASSWORD = $null
     }
     if (!$Smoke -and !$env:DB_ADMIN_PASSWORD) {
-        # M5IT 在本机 flowmind 库内创建独立 schema，通过环境读取管理员密码。
+        # M5IT 在临时测试库内创建独立 schema，通过环境读取管理员密码。
         $line = Get-Content -LiteralPath $config | Where-Object { $_ -match '^DB_ADMIN_PASSWORD=' } | Select-Object -First 1
         if (!$line) { throw 'M5IT 需要本地开发环境的 DB_ADMIN_PASSWORD' }
         $settings.DB_ADMIN_PASSWORD = ($line -split '=',2)[1]

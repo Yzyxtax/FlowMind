@@ -16,7 +16,10 @@ import static org.mockito.Mockito.*;
 
 class M5IT {
     @Test void documentLifecycle(@TempDir Path root) throws Exception {
-        try(var ds=new SingleConnectionDataSource("jdbc:postgresql://127.0.0.1:5432/flowmind",
+        String url=System.getenv("SPRING_DATASOURCE_URL");
+        assertTrue(url!=null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:5432/flowmind_test_[0-9a-f]{32}"),
+                "请通过 scripts/check-integration.ps1 使用隔离测试库");
+        try(var ds=new SingleConnectionDataSource(url,
                 "postgres",System.getenv("DB_ADMIN_PASSWORD"),true)) {
             var db=new JdbcTemplate(ds);
             String schema="m5_"+java.util.UUID.randomUUID().toString().replace("-","");
@@ -25,7 +28,10 @@ class M5IT {
                 db.execute("set search_path to "+schema+",public");
                 var resolver=new org.springframework.core.io.support.PathMatchingResourcePatternResolver();
                 var migrations=resolver.getResources("classpath:db/migration/V*.sql");
-                java.util.Arrays.sort(migrations,java.util.Comparator.comparing(org.springframework.core.io.Resource::getFilename));
+                java.util.Arrays.sort(migrations,java.util.Comparator.comparingInt(resource -> {
+                    String file=resource.getFilename();
+                    return Integer.parseInt(file.substring(1,file.indexOf("__")));
+                }));
                 for(var migration:migrations) db.execute(migration.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
                 db.execute("create table flyway_schema_history(id integer)");
                 db.execute(new org.springframework.core.io.ClassPathResource("db/migration/afterMigrate.sql")

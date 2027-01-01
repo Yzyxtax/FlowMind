@@ -43,8 +43,11 @@ it('loads API logs and displays node errors only for this application',async()=>
     await vi.waitFor(()=>expect(root.textContent).toContain('线上 v1'))
     await click('发布与日志')
     const row={traceId:'trace-1',version:1,runType:'API',status:'FAILED',startedAt:snapshot.createdAt}
-    api.mockResolvedValueOnce([row])
+    api.mockResolvedValueOnce([row,{...row,traceId:'local',runType:'DEBUG',debugLocal:true},
+      {...row,traceId:'saved',runType:'DEBUG',debugLocal:false},{...row,traceId:'console',runType:'CONSOLE'}])
     await click('日志')
+    for(const label of ['业务 API · 发布版本 v1','内置测试 · 发布版本 v1','临时画布（基于草稿 v1）','草稿 v1'])
+      expect(root.textContent).toContain(label)
     expect(root.querySelector('.tab[aria-pressed=true]')?.textContent).toBe('日志')
     expect(root.querySelector('.tab.primary')).toBeNull()
     expect(api).toHaveBeenCalledWith('logs?appId=123&page=1')

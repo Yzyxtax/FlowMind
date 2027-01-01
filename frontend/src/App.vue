@@ -97,7 +97,7 @@ async function api<T>(path:string, method='GET', body?:unknown):Promise<T> {
   if (!res.ok && !res.headers.get('content-type')?.includes('json')) throw new Error('服务暂时不可用，请稍后重试')
   const result = await res.json()
   if (current!==session.value) throw new Error('会话已失效，请重新登录')
-  if (!res.ok) throw new Error(result.message || '请求失败')
+  if (!res.ok) throw Object.assign(new Error(result.message || '请求失败'),{code:result.code})
   return result.data
 }
 

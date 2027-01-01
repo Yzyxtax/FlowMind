@@ -72,6 +72,14 @@ class StartupTest {
             assertTrue(debug.at("/responses/200/description").asText().contains(token));
         assertTrue(debug.at("/responses/409/description").asText().contains("40901"));
         assertTrue(debug.at("/requestBody/content/application~1json/schema/$ref").asText().endsWith("/Request"));
+        var schemas=spec.at("/components/schemas");
+        var requestSchema=schemas.path("Request");
+        assertTrue(requestSchema.at("/properties/canvas").toString().contains("Canvas"),requestSchema::toString);
+        assertEquals(java.util.Set.of("canvasVersion","inputs"),
+                mapper.convertValue(requestSchema.path("required"),java.util.Set.class));
+        for(String name:java.util.List.of("Trace","RunSummary"))
+            assertEquals("boolean",schemas.path(name).at("/properties/debugLocal/type").asText());
+        assertTrue(paths.at("/~1api~1v1~1apps~1{id}~1canvas/put/description").asText().contains("原版本"));
         assertEquals("bearer",spec.at("/components/securitySchemes/appKey/scheme").asText());
         var chat=paths.get("/openapi/v1/chat-messages").get("post");
         var console=paths.get("/api/v1/apps/{appId}/call-test");
@@ -138,7 +146,6 @@ class StartupTest {
         assertEquals("enableDeveloper",paths.get("/api/v1/users/{id}/enable").at("/post/operationId").asText());
         assertEquals("getModelImpact",paths.get("/api/v1/models/{id}/impact").at("/get/operationId").asText());
         assertEquals("setEmbeddingPrice",paths.get("/api/v1/models/{id}/price").at("/put/operationId").asText());
-        var schemas = spec.at("/components/schemas");
         assertTrue(schemas.at("/Change/properties").has("reminders"));
         assertTrue(schemas.at("/ModelView/properties").has("unitPrice"));
         assertTrue(schemas.at("/Notice/properties").has("targets"));

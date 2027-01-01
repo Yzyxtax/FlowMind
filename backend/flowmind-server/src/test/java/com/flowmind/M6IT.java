@@ -36,7 +36,9 @@ class M6IT {
         db.update("insert into sys_user(id,username,password_hash,role) values(?,?,?,'DEVELOPER')",id,"m6"+id,"disabled");
         try {
             db.update("insert into app(id,owner_id,name) values(?,?,'m6')",id,id);
-            db.update("insert into app_canvas(id,app_id,canvas_json) values(?,?,?::jsonb)",id,id,canvas.toString());
+            var initial=canvas.deepCopy();
+            M6Test.at(initial,"/viewport").put("x",16);
+            db.update("insert into app_canvas(id,app_id,canvas_json) values(?,?,?::jsonb)",id,id,initial.toString());
             doReturn(id).when(accounts).current();
             var forbidden=canvas.deepCopy();
             M6Test.at(forbidden,"/nodes/2/config").putObject("headers").put("Authorization","forbidden");

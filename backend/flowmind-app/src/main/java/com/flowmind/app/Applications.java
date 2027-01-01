@@ -163,7 +163,7 @@ public class Applications {
     @PutMapping("/{id}/canvas")
     @Transactional
     @Operation(tags = "画布草稿管理", operationId = "saveCanvas", summary = "保存画布草稿",
-            description = "仅所有者。允许未完成的画布。HTTP 节点限 GET/POST，填写地址时使用无查询串的 HTTPS URL，禁止凭据字段。新增知识检索引用必须属于本人且未锁定、未迁移中。新增或替换的聊天模型必须为 ACTIVE，允许保留原失效引用。成功后版本加一，冲突时保留本地修改并重新读取。", security = @SecurityRequirement(name = "loginToken"))
+            description = "仅所有者。允许未完成的画布。HTTP 节点限 GET/POST，填写地址时使用无查询串的 HTTPS URL，禁止凭据字段。新增知识检索引用必须属于本人且未锁定、未迁移中。新增或替换的聊天模型必须为 ACTIVE，允许保留原失效引用。先检查版本，仅画布变化时版本加一，相同内容返回原版本，冲突时保留本地修改并重新读取。", security = @SecurityRequirement(name = "loginToken"))
     @ApiResponse(responseCode = "200", description = "成功",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = SavedResult.class)))
     @ApiResponse(responseCode = "400", description = "40001 参数错误",
@@ -179,48 +179,18 @@ public class Applications {
     public Result save(@Parameter(description = "应用 ID", example = "1987654321000000002") @PathVariable long id,@Valid @RequestBody Draft draft) {
         long owner = accounts.current();
         JsonNode c = draft.canvas();
-        if (!c.path("nodes").isArray() || !c.path("edges").isArray() || !c.path("viewport").isObject()
-                || !"1.0".equals(c.path("schemaVersion").asText()))
-            throw new Failure(40001,"请检查画布版本、节点、连线和视口");
-        for(var node:c.path("nodes")) if("httpRequest".equals(node.path("type").asText()))
-            com.flowmind.engine.GraphCompiler.validateHttpDraft(node.path("config"),node.path("id").asText());
-        check(db.update("update app set updated_at=now() where id=? and owner_id=? and not deleted",id,owner));
-        // Keep unchanged references editable after retirement. A copied node is a new binding.
-        var libraries=db.queryForList("""
-                select distinct n #>> '{config,kbId}' as kb
-                from app_canvas c cross join lateral jsonb_array_elements(?::jsonb) n
-                where c.app_id=? and c.canvas_version=? and n->>'type'='knowledgeRetrieval'
-                and n #>> '{config,kbId}' is not null and not exists (
-                    select from jsonb_array_elements(c.canvas_json->'nodes') old
-                    where old->>'type'='knowledgeRetrieval' and old->>'id'=n->>'id'
-                    and old #> '{config,kbId}'=n #> '{config,kbId}')
-                order by kb
-                """,String.class,c.get("nodes").toString(),id,draft.canvasVersion());
-        for(String kb:libraries) {
-            if(db.queryForList("""
-                    select b.id from knowledge_base b join model_config m on m.id=b.embedding_model_id
-                    where b.id::text=? and b.owner_id=? and not b.deleted and b.migration_target_id is null
-                    and m.enabled and (m.disable_at is null or m.disable_at>clock_timestamp()) for share
-                    """,Long.class,kb,owner).isEmpty()) throw new Failure(40001,"请选择本人可用的知识库");
-        }
-        var changes=db.queryForList("""
-                select distinct n #>> '{config,modelId}' as model
-                from app_canvas c cross join lateral jsonb_array_elements(?::jsonb) n
-                where c.app_id=? and c.canvas_version=? and n->>'type'='llm'
-                  and n #>> '{config,modelId}' is not null and n #>> '{config,modelId}' <> ''
-                  and not exists (
-                    select from jsonb_array_elements(c.canvas_json->'nodes') old
-                    where old->>'type'='llm' and old->>'id'=n->>'id'
-                    and old #> '{config,modelId}'=n #> '{config,modelId}')
-                order by model
-                """,String.class,c.get("nodes").toString(),id,draft.canvasVersion());
-        for (String model:changes) {
-            if (db.queryForList("""
-                    select id from model_config where id::text=? and model_type='CHAT'
-                    and enabled and disable_at is null for share
-                    """,Long.class,model).isEmpty())
-                throw new Failure(40001,"新增或更换节点时请选择可用聊天模型");
-        }
+        check(db.queryForList("select id from app where id=? and owner_id=? and not deleted for update",
+                Long.class,id,owner).size());
+        var rows=db.queryForList("""
+                select canvas_json::text as saved, canvas_json=?::jsonb as unchanged
+                from app_canvas where app_id=? and canvas_version=? for update
+                """,c.toString(),id,draft.canvasVersion());
+        if(rows.isEmpty()) throw new Failure(40901,"版本冲突，本地修改已保留，请复制后重新加载");
+        var row=rows.getFirst();
+        if(Boolean.TRUE.equals(row.get("unchanged"))) return Result.ok(Map.of("canvasVersion",draft.canvasVersion()));
+        CanvasChecks.validate(c);
+        CanvasChecks.bindings(db,owner,c,(String)row.get("saved"));
+        db.update("update app set updated_at=now() where id=?",id);
         if (db.update("""
                 update app_canvas set canvas_json=?::jsonb,canvas_version=canvas_version+1,updated_at=now()
                 where app_id=? and canvas_version=?

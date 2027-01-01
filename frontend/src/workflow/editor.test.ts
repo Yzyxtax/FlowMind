@@ -14,8 +14,16 @@ vi.mock('@antv/x6',async importOriginal=>{
     static registerNode=x6.Graph.registerNode.bind(x6.Graph)
     constructor(){super();Object.assign(this,{translate:()=>({tx:0,ty:0})})}
     getCellById(id:string){return this.getCell(id)}
-    zoomTo(){}
-    zoom(){return 1}
+    private ratio=1
+    zoomTo(value:number){
+      this.ratio=value
+      this.emitScale(value)
+    }
+    emitScale(value:number){
+      const events=this as unknown as {trigger:(key:string,event:{sx:number})=>void}
+      events.trigger('scale',{sx:value})
+    }
+    zoom(){return this.ratio}
 
   }
   return {...x6,Graph:Headless}
@@ -124,7 +132,9 @@ it('M6-2/3 restores order config and renders skipped nodes without start events'
     expect(root.querySelectorAll('.tray details[open]')).toHaveLength(0)
     expect(root.textContent).toContain('lookup · SKIPPED 0 ms')
     expect(root.textContent).toContain('ask · SUCCEEDED 1 ms')
-    expect(api.mock.calls[2][2].canvas).toEqual(order)
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({canvasVersion:1,canvas:order})
+    expect(root.textContent).toContain('草稿 v1 · 已保存')
   }finally{app.unmount();vi.unstubAllGlobals()}
 })
 
@@ -155,4 +165,51 @@ it('M6-2 rejects malformed JSON and saves typed POST fields',async()=>{
     await vi.waitFor(()=>expect(root.textContent).toContain('已保存 v2'))
     expect(api.mock.calls[2][2].canvas.nodes[3].config).toMatchObject({method:'POST',body:JSON.parse(body.value)})
   }finally{app.unmount()}
+})
+
+it('M10-2a 恢复视口消除未保存标记，冲突取消后仍可试运行当前画布',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:order,canvasVersion:0}).mockResolvedValueOnce([])
+    .mockResolvedValueOnce({canvasVersion:0})
+    .mockRejectedValueOnce(Object.assign(Error('版本冲突'),{code:40901}))
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+  vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new TypeError('网络中断')))
+  app.mount(root)
+  const click=(label:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.includes(label))!.click()
+  const zoom=(label:string)=>root.querySelector<HTMLButtonElement>('[aria-label="'+label+'"]')!.click()
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('有订单号 · check'))
+    expect(root.textContent).toContain('草稿 v0 · 已保存')
+    zoom('放大')
+    await nextTick()
+    expect(root.textContent).toContain('草稿 v0 · 未保存')
+    zoom('缩小')
+    await nextTick()
+    expect(root.textContent).toContain('草稿 v0 · 已保存')
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('没有需要保存的修改'))
+    zoom('放大')
+    click('保存草稿')
+    await vi.waitFor(()=>expect(confirm).toHaveBeenCalledOnce())
+    click('▷ 试运行')
+    await nextTick()
+    click('开始试运行')
+    await vi.waitFor(()=>expect(root.textContent).toContain('连接中断'))
+    expect(root.textContent).toContain('草稿 v0 · 未保存')
+    expect(api).toHaveBeenCalledTimes(4)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({
+      canvasVersion:0,canvas:{viewport:{zoom:1.1}}})
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new ReadableStream()))
+    click('▷ 试运行')
+    await nextTick()
+    click('开始试运行')
+    await nextTick()
+    click('中断运行')
+    await vi.waitFor(()=>expect(root.textContent).toContain('已中断'))
+    expect(root.textContent).toContain('草稿 v0 · 未保存')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(api).toHaveBeenCalledTimes(4)
+  }finally{app.unmount();confirm.mockRestore();vi.unstubAllGlobals()}
 })
