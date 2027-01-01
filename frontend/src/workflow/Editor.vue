@@ -29,12 +29,18 @@ const variables=computed(()=>draft.value?.nodes.find(n=>n.type==='start')?.confi
 const httpFields=['headers','query','body'] as const
 const operands=['left','right'] as const
 const edits=ref<Record<string,{text:string,error:boolean}>>({})
-let savedCanvas = ''
-usePendingChanges(()=>ready.value && (Object.values(edits.value).some(edit=>edit.error) ||
-  JSON.stringify(adapter.read())!==savedCanvas || Object.values(values.value).some(Boolean)))
+function fingerprint(canvas:Canvas){
+  return JSON.stringify(canvas,(_,value)=>value && typeof value==='object' && !Array.isArray(value)
+    ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value)
+}
+// X6 may normalize the viewport or omit optional fields on load.
+let persisted:Canvas
+const savedCanvas=ref('')
+const dirty=computed(()=>ready.value && (Object.values(edits.value).some(edit=>edit.error) ||
+  (!!draft.value && fingerprint(draft.value)!==savedCanvas.value)))
+usePendingChanges(()=>ready.value && (dirty.value || Object.values(values.value).some(Boolean)))
 
 function jsonEdit(n:Item,key:typeof httpFields[number],text:string){
-  dirty.value=true
   edits.value[n.id+'/'+key]={text,error:false}
   try{
     if(!text.trim()){delete n.config[key];return}
@@ -69,7 +75,6 @@ watch(item,n=>{
     const cell=graph.getCellById(n.id)
     if(JSON.stringify(cell.getData())===JSON.stringify(n))return
     cell.setData(structuredClone(toRaw(n)),{overwrite:true})
-    dirty.value=true
     revision.value++
   }
 },{deep:true,flush:'sync'})
@@ -120,7 +125,7 @@ function remove(){
 }
 const showLibrary=ref(window.innerWidth>1280)
 const compact=()=>window.innerWidth<=1000
-const search=ref(''),scale=ref(100),dirty=ref(false),large=ref(false)
+const search=ref(''),scale=ref(100),large=ref(false)
 const panel=ref<''|'inputs'|'problems'|'results'>('')
 const issues=computed(()=>{
   const problems=draft.value?checkDraft(draft.value):[]
@@ -177,7 +182,6 @@ function openInputs(){
   panel.value='inputs'
 }
 function typedDefault(v:Variable,text:string,key:string){
-  dirty.value=true
   edits.value[key]={text,error:false}
   if(!text.trim()){delete v.defaultValue;return}
   try{
@@ -204,9 +208,12 @@ async function perform(action:()=>Promise<void>){
   try{await action()}catch(e){message.value=String(e).replace(/^Error: /,'')}
   finally{busy.value=false}
 }
-function load(){
+async function load(){
   if(ready.value&&!confirm('重新加载将覆盖本地修改，继续吗？'))return
-  void perform(async()=>{
+  await loadSaved()
+}
+async function loadSaved(){
+  await perform(async()=>{
     const [data,choices]=await Promise.all([props.api<{canvas:Canvas,canvasVersion:number,bindings:Model[]}>(path+'/canvas'),
       props.api<Model[]>('models/available')])
     if(!surface.value)return
@@ -222,23 +229,41 @@ function load(){
     ready.value=true
     refreshEdges()
     scale.value=Math.round(graph.zoom()*100)
-    savedCanvas=JSON.stringify(adapter.read())
-    dirty.value=false
+    persisted=data.canvas
+    savedCanvas.value=fingerprint(adapter.read())
     panel.value=''
     resetRun()
   })
 }
-async function save(){
+function checkedCanvas(){
   if(Object.values(edits.value).some(e=>e.error))throw Error('请修正变量默认值或 HTTP 配置中的 JSON')
   const canvas=adapter.read()
   if(canvas.nodes.some(n=>n.type==='llm'&&!validParams(n.config)))throw Error('请检查模型参数')
   if(canvas.nodes.some(n=>n.type==='knowledgeRetrieval'&&(!n.config.kbId||!String(n.config.query??'').trim()||
     !Number.isInteger(n.config.topK??5)||(n.config.topK??5)<1)))throw Error('请选择知识库，填写问题和正整数召回数量')
-  const data=await props.api<{canvasVersion:number}>(path+'/canvas','PUT',{canvasVersion:store.version,canvas})
+  return fingerprint(canvas)===savedCanvas.value?persisted:canvas
+}
+async function save(){
+  const canvas=checkedCanvas()
+  const canvasVersion=store.version
+  let data
+  try{
+    data=await props.api<{canvasVersion:number}>(path+'/canvas','PUT',{canvasVersion,canvas})
+  }catch(error){
+    if(error instanceof Error && 'code' in error && error.code===40901){
+      message.value='草稿已在其他窗口更新，本地修改已保留，可继续试运行。'
+      if(confirm(message.value+' 是否放弃本地修改并重新加载？'))await loadSaved()
+      return
+    }
+    throw error
+  }
   if(!surface.value)return
   store.version=data.canvasVersion
-  savedCanvas=JSON.stringify(canvas)
-  dirty.value=false
+  if(canvas!==persisted){
+    persisted=canvas
+    savedCanvas.value=fingerprint(canvas)
+  }
+  if(data.canvasVersion===canvasVersion){message.value='没有需要保存的修改';return}
   message.value='已保存 v'+store.version
   ElMessage.success(message.value)
 }
@@ -284,7 +309,7 @@ async function debug(){
       }catch{inputError.value=v.name+' 应为 '+v.type+' 类型';return}
     }
   }
-  await save()
+  const canvas=checkedCanvas()
   if(!surface.value)return
   resetRun()
   panel.value='results'
@@ -296,7 +321,7 @@ async function debug(){
   try{
     const res=await fetch('/api/v1/'+path+'/debug/run',{method:'POST',signal,
       headers:{Authorization:'Bearer '+props.token,'Content-Type':'application/json',Accept:'text/event-stream, application/json'},
-      body:JSON.stringify({inputs,canvasVersion:store.version})})
+      body:JSON.stringify({inputs,canvasVersion:store.version,canvas})})
     if(current!==epoch)return
     if(res.status===401)emit('logout')
     if(!res.ok||!res.body)throw Error((await res.json()).message||'运行失败')
@@ -328,7 +353,6 @@ async function debug(){
 function escapeWire(e:KeyboardEvent){if(e.key==='Escape')wire.cancel()}
 function changed(){
   if(!ready.value)return
-  dirty.value=true
   revision.value++
 }
 onMounted(()=>{
@@ -345,8 +369,8 @@ onMounted(()=>{
     changed()
   })
   graph.on('node:moved',changed)
-  graph.on('scale',({sx})=>{scale.value=Math.round(sx*100);if(ready.value)dirty.value=true})
-  graph.on('translate',()=>{if(ready.value)dirty.value=true})
+  graph.on('scale',({sx})=>{scale.value=Math.round(sx*100);changed()})
+  graph.on('translate',changed)
   graph.on('cell:removed',()=>{changed();refreshEdges()})
   load()
 })
@@ -425,11 +449,12 @@ onUnmounted(()=>{
           </template>
           <template v-else-if="panel==='inputs'">
             <strong>试运行输入</strong>
+            <small>仅运行当前画布，不会保存修改。模型调用可能产生费用，HTTP 请求可能触发外部操作。</small>
             <label v-for="v in variables" :key="v.name">{{ v.name }} {{ v.required?'*':'' }} · {{ v.type }}
               <input v-model="values[v.name]" :disabled="locked" :placeholder="v.defaultValue===undefined?'请输入值':'留空使用默认值'">
             </label>
             <p v-if="inputError" role="alert">{{ inputError }}</p>
-            <button class="primary" :disabled="locked" @click="perform(debug)">保存并试运行</button>
+            <button class="primary" :disabled="locked" @click="perform(debug)">开始试运行</button>
           </template>
           <RunResults v-else :state="runState" :live="live" :error="runError"/>
         </div>

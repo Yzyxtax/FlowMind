@@ -14,8 +14,11 @@ export function useLeaveGuard(active:Check, localChanges:Check) {
   const checks = new Set([localChanges])
   provide(changes, checks)
   const pending = () => active() && [...checks].some(check => check())
-  const allow = () => !pending() || window.confirm('有未保存的输入，离开将丢失这些内容。确定离开吗？')
-  const unregister = useRouter().beforeEach((to,from) => to.path === from.path || allow())
+  const router = useRouter()
+  const allow = () => !pending() || window.confirm(router.currentRoute.value.params.id
+    ? '离开将丢失未保存的画布修改和试运行输入。发布只使用已保存草稿，如需保留请先保存。确定离开吗？'
+    : '有未保存的输入，离开将丢失这些内容。确定离开吗？')
+  const unregister = router.beforeEach((to,from) => to.path === from.path || allow())
   function unload(event:BeforeUnloadEvent) {
     if (!pending()) return
     event.preventDefault()

@@ -34,13 +34,15 @@ v1.0.0 为毕业设计正式交付版，按[本地启动](#本地启动)运行�
 
 ## M4 可视化编辑与试运行（v0.5.0）
 
-启动服务后从[我的应用](http://127.0.0.1:5173/#/apps)进入「编辑草稿」。添加开始、大语言模型、结束三个节点，依次连接右侧输出和左侧输入端口。选择聊天模型，在提示词插入开始变量，在结束模板插入模型文本。填写试运行输入，点击「保存并试运行」。每次试运行先保存草稿，冲突时保留本地画布。
+[M10-2a](docs/development/M10-验收教程.md) 已通过验收。编辑器直接试运行当前画布，旧客户端仍可按已保存版本调试。首次启动新版后端将应用 Flyway V10，日志列表和详情通过 debugLocal 区分临时画布和已保存草稿。
+
+启动服务后从[我的应用](http://127.0.0.1:5173/#/apps)进入「编辑草稿」。添加开始、大语言模型、结束三个节点，依次连接右侧输出和左侧输入端口。选择聊天模型，在提示词插入开始变量，在结束模板插入模型文本。填写试运行输入，点击「开始试运行」。试运行不保存修改。主动保存时先校验版本，内容变化才升版。发生冲突时可取消重新加载，保留本地画布继续试运行。
 
 详见 [M4 验收教程](docs/development/M4-验收教程.md)和[示例画布](frontend/src/workflow/sample.json)。真实模型调用可能计费。
 
 ## M3 工作流调试
 
-开发者保存 Start → LLM → End 草稿后，使用登录令牌调用 `POST /api/v1/apps/{appId}/debug/run`，提交最新 canvasVersion 和 inputs。使用首个 SSE 事件中的 traceId 调用 `GET /api/v1/logs/traces/{traceId}`。示例画布与失败用例见 [M3 验收教程](docs/development/M3-验收教程.md)。
+开发者保存 Start → LLM → End 草稿后，使用登录令牌调用 `POST /api/v1/apps/{appId}/debug/run`，提交最新 canvasVersion 和 inputs。编辑器额外提交完整 canvas，此时 canvasVersion 表示加载时的基线，允许落后于已保存版本。使用首个 SSE 事件中的 traceId 调用 `GET /api/v1/logs/traces/{traceId}`。示例画布与失败用例见 [M3 验收教程](docs/development/M3-验收教程.md)。
 
 ## M2 模型管理
 
@@ -136,7 +138,7 @@ $release = @{ Feature = 'feature/m7-1-release'; Version = 'v0.8.0' }
 
 准备阶段运行 `scripts/check.ps1` 和 `scripts/check-integration.ps1`。完整验证记录位于本地 Git 元数据目录，绑定功能分支、版本、Git 文件树和环境指纹，有效期 4 小时。变更验证范围或过期后重新全量检查。集成到 develop 后运行 `./scripts/check-integration.ps1 -Smoke`，覆盖 StartupTest 和 M6IT。若合并内容与已验收的文件树不同，先回到功能分支处理差异并复验。
 
-集成脚本使用本地 .env、临时 PostgreSQL 数据库和 Redis 逻辑库 14，请预留该库。完整回归发现后端的 M数字IT 测试，排除付费 ProviderIT。M5IT 仍在本机 flowmind 开发库创建并清理随机 schema。仅在开发环境执行。
+集成脚本使用本地 .env、临时 PostgreSQL 数据库和 Redis 逻辑库 14，请预留该库。完整回归发现后端的 M数字IT 测试，排除付费 ProviderIT。M5IT 仅在脚本创建的临时测试库中创建并清理随机 schema。仅在开发环境执行。
 
 推送失败时脚本立即停止。按照输出先查远程引用，若提交已到达就跳过手动推送，否则执行给出的单条 `git push`。远程分歧时先核对，切勿强推。确认成功后以相同参数重新运行 `-Accepted`，已完成的步骤不会重复合并。可用 `./scripts/test-release.ps1` 在临时本地仓库演练失败和接续，不访问 GitHub。
 

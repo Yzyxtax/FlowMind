@@ -40,6 +40,15 @@ final class DebugRun implements Workflow.Listener {
     }
 
     DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,boolean streaming,boolean console) {
+        this(db,steps,app,owner,name,version,key,streaming,console,false);
+    }
+
+    DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,boolean local) {
+        this(db,steps,app,owner,name,version,null,true,false,local);
+    }
+
+    private DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,
+                     boolean streaming,boolean console,boolean local) {
         this.db=db;
         this.external=key!=null||console;
         this.streaming=streaming;
@@ -63,9 +72,9 @@ final class DebugRun implements Workflow.Listener {
             return;
         }
         db.update("""
-                insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,canvas_version,operator_id,status,started_at)
-                values(?,?,?,?,?,'DEBUG',?,?,'RUNNING',clock_timestamp())
-                """,id,trace,app,owner,name,version,owner);
+                insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,canvas_version,debug_local,operator_id,status,started_at)
+                values(?,?,?,?,?,'DEBUG',?,?,?,'RUNNING',clock_timestamp())
+                """,id,trace,app,owner,name,version,local,owner);
     }
 
     private long elapsed() { return (System.nanoTime()-begin)/1000000; }
