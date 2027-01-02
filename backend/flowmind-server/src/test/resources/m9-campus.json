@@ -1,0 +1,20 @@
+{
+  "schemaVersion":"1.0",
+  "viewport":{"x":0,"y":0,"zoom":1},
+  "nodes":[
+    {"id":"start","name":"开始","type":"start","position":{"x":0,"y":150},"config":{"variables":[{"name":"query","type":"string","required":true}]}},
+    {"id":"check","name":"需要检索","type":"ifElse","position":{"x":240,"y":150},"config":{"left":"{{start.query}}","operator":"ne","right":"帮助"}},
+    {"id":"kb","name":"知识检索","type":"knowledgeRetrieval","position":{"x":480,"y":0},"config":{"kbId":"1","query":"{{start.query}}","topK":5}},
+    {"id":"merge","name":"聚合","type":"variableAggregator","position":{"x":720,"y":150},"config":{"candidates":[{"edgeId":"e4","value":"{{kb.chunks}}"},{"edgeId":"e3","value":"{{start.query}}"}]}},
+    {"id":"llm","name":"回答","type":"llm","position":{"x":960,"y":150},"config":{"modelId":"1","prompt":"问题{{start.query}}，资料{{merge.merged}}。帮助时说明咨询范围并举例，否则仅依据资料回答。"}},
+    {"id":"end","name":"结束","type":"end","position":{"x":1200,"y":150},"config":{"output":"{{llm.text}}"}}
+  ],
+  "edges":[
+    {"id":"e1","source":"start","sourcePort":"output","target":"check","targetPort":"input"},
+    {"id":"e2","source":"check","sourcePort":"true","target":"kb","targetPort":"input"},
+    {"id":"e3","source":"check","sourcePort":"false","target":"merge","targetPort":"input"},
+    {"id":"e4","source":"kb","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"e5","source":"merge","sourcePort":"output","target":"llm","targetPort":"input"},
+    {"id":"e6","source":"llm","sourcePort":"output","target":"end","targetPort":"input"}
+  ]
+}

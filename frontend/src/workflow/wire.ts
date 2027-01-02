@@ -12,7 +12,7 @@ export function useWire(surface:Ref<HTMLElement|undefined>,getGraph:()=>Graph,re
     if(locked.value||drag||e.button!==0||!(e.target instanceof Element))return
     const el=e.target.closest('[data-flow-port]')
     const port=el?.getAttribute('data-flow-port')
-    if(!el||!port||!['output','true','false'].includes(port))return
+    if(!el||!port||port==='input')return
     const source=el.getAttribute('data-source-id')||
       el.closest('.x6-node')?.querySelector('[data-flow-id]')?.getAttribute('data-flow-id')
     if(!source)return

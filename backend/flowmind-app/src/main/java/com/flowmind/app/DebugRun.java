@@ -40,6 +40,15 @@ final class DebugRun implements Workflow.Listener {
     }
 
     DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,boolean streaming,boolean console) {
+        this(db,steps,app,owner,name,version,key,streaming,console,false);
+    }
+
+    DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,boolean local) {
+        this(db,steps,app,owner,name,version,null,true,false,local);
+    }
+
+    private DebugRun(JdbcTemplate db,List<Step> steps,long app,long owner,String name,long version,Long key,
+                     boolean streaming,boolean console,boolean local) {
         this.db=db;
         this.external=key!=null||console;
         this.streaming=streaming;
@@ -63,9 +72,9 @@ final class DebugRun implements Workflow.Listener {
             return;
         }
         db.update("""
-                insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,canvas_version,operator_id,status,started_at)
-                values(?,?,?,?,?,'DEBUG',?,?,'RUNNING',clock_timestamp())
-                """,id,trace,app,owner,name,version,owner);
+                insert into workflow_run(id,trace_id,app_id,owner_id,app_name,run_type,canvas_version,debug_local,operator_id,status,started_at)
+                values(?,?,?,?,?,'DEBUG',?,?,?,'RUNNING',clock_timestamp())
+                """,id,trace,app,owner,name,version,local,owner);
     }
 
     private long elapsed() { return (System.nanoTime()-begin)/1000000; }
@@ -148,7 +157,8 @@ final class DebugRun implements Workflow.Listener {
     public synchronized void finished(Step s,String status,long ms,ObjectNode values,String code) {
         if (terminal) throw new CancellationException();
         record(s,status,ms,code);
-        if (s.type().equals("llm") && !status.equals("SKIPPED")) {
+        boolean structured=s.type().equals("parameterExtractor") || s.type().equals("questionClassifier");
+        if ((s.type().equals("llm") || structured) && !status.equals("SKIPPED")) {
             if (values!=null && values.path("usage").hasNonNull("totalTokens")) {
                 hasUsage=true;
                 tokens+=values.path("usage").path("totalTokens").longValue();
@@ -164,7 +174,8 @@ final class DebugRun implements Workflow.Listener {
         data.put("durationMs",ms);
         if (values!=null) {
             var safe=values.deepCopy();
-            if (s.type().equals("start") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
+            if (structured) safe.remove("usage");
+            if (structured || s.type().equals("start") || s.type().equals("jsonParse") || s.type().equals("httpRequest") || s.type().equals("variableAggregator"))
                 redact(safe);
             // Retain only structural metadata. Arbitrary prompt and HTTP text can contain credentials.
             var metadata=safe.objectNode();

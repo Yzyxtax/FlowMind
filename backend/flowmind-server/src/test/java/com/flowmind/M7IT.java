@@ -76,16 +76,293 @@ class M7IT {
     }
 
     String stream(String key) throws Exception {
-        var req=mvc.perform(ask(key,"streaming","hi")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
-        req.getAsyncResult(10000);
-        String frames=mvc.perform(asyncDispatch(req)).andExpect(status().isOk()).andReturn().getResponse()
-                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        return stream(key,"hi");
+    }
+
+    String stream(String key,String input) throws Exception {
+        return publicStream(ask(key,"streaming",input));
+    }
+
+    String publicStream(MockHttpServletRequestBuilder request) throws Exception {
+        String frames=events(request);
         assertTrue(frames.startsWith("event:workflowStarted"));
         assertFalse(frames.contains("nodeId") || frames.contains("nodeStarted") || frames.contains("nodeFinished"));
         return frames;
     }
 
+    String events(MockHttpServletRequestBuilder request) throws Exception {
+        var req=mvc.perform(request).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        req.getAsyncResult(10000);
+        return mvc.perform(asyncDispatch(req)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "想借两台投影仪,c_apply,2,yes,投影仪库存充足，可借2台。",
+        "想借三台投影仪,c_apply,3,no,投影仪库存不足，仅剩2台。",
+        "借用要带什么证件,c_rules,0,rules,请在校园设备借用规定中查看证件要求。",
+        "今天天气如何,other,0,help,请输入设备名称和借用数量。"
+    })
+    void m106Borrow(String query,String category,int quantity,String selected,String answer) throws Exception {
+        var sample=java.nio.file.Path.of(System.getProperty("basedir","."),"../../docs/development/m10-borrow.json");
+        var canvas=mapper.readTree(sample.toAbsolutePath().normalize().toFile());
+        for(var node:canvas.required("nodes")) {
+            var config=(ObjectNode)node.required("config");
+            if(config.has("modelId")) config.put("modelId",Long.toString(id));
+        }
+        when(gateway.stream(eq(endpoint),eq(query),anyString(),isNull(),isNull(),any())).thenAnswer(call->{
+            String system=call.getArgument(2);
+            boolean route=system.contains("c_apply");
+            assertTrue(route || system.contains("设备名称"));
+            String raw=route ? "{\"categoryId\":\""+category+"\"}" : "{\"device\":\"投影仪\",\"quantity\":"+quantity+"}";
+            Consumer<String> sink=call.getArgument(5);
+            sink.accept(raw);
+            return new ModelGateway.Completion(raw,route?7:11);
+        });
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",canvas))),200);
+        assertEquals(canvas,request(get(path+"/canvas"),200).at("/data/canvas"));
+        var inputs=Map.of("query",query);
+        String debug=events(body(path+"/debug/run",Map.of("canvasVersion",1,"inputs",inputs)));
+        var active=new HashSet<>(Set.of("start","route",selected,"merge","end"));
+        if(quantity>0) active.addAll(Set.of("extract","parse","check"));
+        var outputs=checkPath(debug,canvas,active);
+        assertEquals(category,outputs.get("route").required("categoryId").asText());
+        if(quantity>0) {
+            assertEquals(quantity,outputs.get("extract").required("quantity").numberValue().intValue());
+            assertEquals(2,outputs.get("parse").required("stock").numberValue().intValue());
+        }
+        assertEquals(answer,outputs.get("merge").required("merged").asText());
+        String key=publish(1,200).required("apiKey").asText();
+        var blocking=request(campusRequest(key,"blocking",query),200);
+        assertEquals(answer,blocking.at("/data/answer").asText());
+        String frames=publicStream(campusRequest(key,"streaming",query));
+        assertEquals(List.of("event:workflowStarted","event:workflowFinished"),
+                frames.lines().filter(line->line.startsWith("event:")).toList());
+        assertFalse(frames.contains("categoryId") || frames.contains("quantity") || frames.contains("inventory"));
+        var terminal=mapper.readTree(frames.substring(frames.lastIndexOf("data:")+5));
+        assertEquals(answer,terminal.at("/result/answer").asText());
+        assertTrue(terminal.required("durationMs").isNumber());
+        assertFalse(terminal.required("traceId").asText().isBlank());
+        verify(gateway,times(quantity>0?6:3)).stream(any(),any(),any(),any(),any(),any());
+        assertEquals(3,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=?",
+                Integer.class,id,quantity>0?18:7));
+    }
+
+    MockHttpServletRequestBuilder campusRequest(String key,String mode,String query) throws Exception {
+        return body(chat,Map.of("responseMode",mode,"inputs",Map.of("query",query))).header("Authorization","Bearer "+key);
+    }
+
+    Map<String,JsonNode> checkPath(String debug,JsonNode canvas,Set<String> active) throws Exception {
+        assertTrue(debug.contains("event:workflowFinished"),debug);
+        var outputs=new HashMap<String,JsonNode>();
+        for(String frame:debug.split("\\R\\R")) {
+            if(!frame.startsWith("event:nodeFinished")) continue;
+            var data=mapper.readTree(frame.substring(frame.indexOf("data:")+5));
+            String node=data.required("nodeId").asText();
+            assertEquals(active.contains(node)?"SUCCEEDED":"SKIPPED",data.required("status").asText(),node);
+            assertNull(outputs.put(node,data.path("outputs")),node);
+        }
+        for(var node:canvas.required("nodes")) assertTrue(outputs.containsKey(node.required("id").asText()),debug);
+        return outputs;
+    }
+
     @org.springframework.boot.test.web.server.LocalServerPort int port;
+
+    @Test void m104UsageProjectionAndStreaming() throws Exception {
+        var c=ParameterExtractorTest.canvas(id);
+        var config=(ObjectNode)c.at("/nodes/1/config");
+        ((ArrayNode)config.get("fields")).addObject().put("name","secret").put("type","string")
+                .put("description","测试脱敏").put("required",false);
+        String raw="{\"device\":\"投影仪\",\"quantity\":2,\"durationDays\":3,\"secret\":\"private-marker\",\"extra\":\"hidden\"}";
+        when(gateway.stream(eq(endpoint),anyString(),contains("设备名称"),isNull(),isNull(),any())).thenAnswer(call->{
+            Consumer<String> sink=call.getArgument(5);
+            sink.accept(raw);
+            return new ModelGateway.Completion(raw,"unknown".equals(call.getArgument(1))?null:7);
+        });
+        String q="借两台投影仪，用三天";
+        var debug=mvc.perform(body(path+"/debug/run",Map.of("canvasVersion",0,"canvas",c,"inputs",Map.of("q",q))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        debug.getAsyncResult(10000);
+        var events=mvc.perform(asyncDispatch(debug)).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(events.contains("\"durationDays\":3") && events.contains("\"secret\":\"******\""),events);
+        assertFalse(events.contains("private-marker") || events.contains("hidden") || events.contains("textChunk"));
+        assertEquals(draft,request(get(path+"/canvas"),200).at("/data/canvas"));
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",c))),200);
+        String key=publish(1,200).required("apiKey").asText();
+        var answer=request(ask(key,"blocking",q),200);
+        assertEquals("投影仪 × 2",answer.at("/data/answer").asText());
+        var detail=request(get("/api/v1/logs/traces/"+answer.required("traceId").asText()),200).path("data");
+        assertEquals(7,detail.at("/nodes/1/totalTokens").asInt());
+        String frames=stream(key,q);
+        assertTrue(frames.contains("投影仪 × 2") && frames.contains("durationMs") && frames.contains("traceId"));
+        assertFalse(frames.contains("textChunk") || frames.contains("private-marker") || frames.contains("extra"));
+        assertEquals(3,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=7",Integer.class,id));
+
+        // Only a directly referenced ordinary LLM can emit public chunks.
+        var llm=draft.at("/nodes/1").deepCopy();
+        ((ObjectNode)llm).put("id","reply");
+        ((ObjectNode)llm.get("config")).put("prompt","{{m.device}}");
+        ((ArrayNode)c.get("nodes")).add(llm);
+        ((ObjectNode)c.at("/nodes/2/config")).put("output","{{reply.text}}");
+        ((ObjectNode)c.at("/edges/1")).put("target","reply");
+        ((ArrayNode)c.get("edges")).addObject().put("id","c").put("source","reply").put("target","e")
+                .put("sourcePort","output").put("targetPort","input");
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",1,"canvas",c))),200);
+        publish(2,200);
+        frames=stream(key,q);
+        assertTrue(frames.contains("event:textChunk") && frames.contains("投影仪") && !frames.contains("private-marker"));
+        stream(key,"unknown");
+        assertEquals(1,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=10",Integer.class,id));
+        assertEquals(1,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens is null",Integer.class,id));
+    }
+
+    @Test void m105RoutesAndIsolatesChunks() throws Exception {
+        var c=QuestionClassifierTest.canvas(id);
+        var branch=(ObjectNode)c.at("/nodes/4");
+        branch.put("type","llm").putObject("config").put("modelId",""+id).put("prompt","规则");
+        when(gateway.stream(eq(endpoint),anyString(),contains("c_rule"),isNull(),isNull(),any())).thenAnswer(call->{
+            String category=switch((String)call.getArgument(1)) {
+                case "借用要带什么证件" -> "c_rule";
+                case "想借两台投影仪" -> "c_apply";
+                default -> "other";
+            };
+            String raw="{\"categoryId\":\""+category+"\"}";
+            Consumer<String> sink=call.getArgument(5);
+            sink.accept(raw);
+            return new ModelGateway.Completion(raw,7);
+        });
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",c))),200);
+        String key=publish(1,200).required("apiKey").asText();
+        assertEquals("命中 c_apply c_apply",request(ask(key,"blocking","想借两台投影仪"),200).at("/data/answer").asText());
+        String frames=stream(key,"天气");
+        assertTrue(frames.contains("命中 other other") && !frames.contains("textChunk") && !frames.contains("categoryId"),frames);
+        verify(gateway,times(2)).stream(any(),any(),any(),any(),any(),any());
+        assertEquals(2,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=7",Integer.class,id));
+        assertEquals("规则",request(ask(key,"blocking","借用要带什么证件"),200).at("/data/answer").asText());
+        verify(gateway,times(4)).stream(any(),any(),any(),any(),any(),any());
+    }
+
+    @Test void m104BindingIdentityRemindersAndReplacement() throws Exception {
+        bindingIdentity(ParameterExtractorTest.canvas(id),"input");
+    }
+
+    @Test void m106LegacyHelp() throws Exception {
+        insertKnowledgeBase(IdWorker.getId());
+        var canvas=mapper.readTree(getClass().getResource("/m9-campus.json"));
+        ((ObjectNode)canvas.at("/nodes/2/config")).put("kbId",Long.toString(id));
+        ((ObjectNode)canvas.at("/nodes/4/config")).put("modelId",Long.toString(id));
+        db.update("update app_canvas set canvas_json=?::jsonb where app_id=?",canvas.toString(),id);
+        assertEquals(canvas,request(get(path+"/canvas"),200).at("/data/canvas"));
+        String debug=events(body(path+"/debug/run",Map.of("canvasVersion",0,"inputs",Map.of("query","帮助"))));
+        var outputs=checkPath(debug,canvas,Set.of("start","check","merge","llm","end"));
+        assertEquals("帮助",outputs.get("merge").required("merged").asText());
+        String key=publish(0,200).required("apiKey").asText();
+        String frames=publicStream(campusRequest(key,"streaming","帮助"));
+        assertTrue(frames.contains("event:textChunk") && frames.contains("event:workflowFinished"));
+        assertTrue(frames.contains("问题帮助，资料帮助"));
+        verify(gateway,times(2)).stream(eq(endpoint),contains("问题帮助，资料帮助"),isNull(),isNull(),isNull(),any());
+    }
+
+    @Test void m105BindingIdentityRemindersAndReplacement() throws Exception {
+        bindingIdentity(QuestionClassifierTest.canvas(id),"question");
+    }
+
+    private void bindingIdentity(ObjectNode c,String field) throws Exception {
+        String url=path+"/canvas";
+        db.update("update model_config set disable_at=now()+interval '2 days' where id=?",id);
+        request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",0,"canvas",c))),400);
+        db.update("update model_config set disable_at=null where id=?",id);
+        request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",0,"canvas",c))),200);
+        publish(1,200);
+        assertEquals(2,db.queryForObject("select count(*) from model_reference where model_id=? and source in ('DRAFT','LIVE')",Integer.class,id));
+        db.update("update model_config set plan_version=plan_version+1,disable_at=now()+interval '2 days' where id=?",id);
+        assertEquals(1,db.queryForObject("select count(*) from user_notice where recipient_id=? and body like '%线上%' and body like '%草稿%'",Integer.class,id));
+        db.update("insert into model_reminder(model_id,plan_version,due_at) select id,plan_version,now()-interval '1 minute' from model_config where id=?",id);
+        String deliver="select deliver_model_reminder(model_id,plan_version,due_at) from model_reminder where model_id=?";
+        assertTrue(db.queryForObject(deliver,Boolean.class,id));
+        assertFalse(db.queryForObject(deliver,Boolean.class,id));
+        ((ObjectNode)c.at("/nodes/1/config")).put(field,"需求 {{s.q}}");
+        request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",1,"canvas",c))),200);
+        assertEquals(1,publish(2,200).path("warnings").size());
+        long target=IdWorker.getId();
+        db.update("""
+            insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,timeout_ms,created_by)
+            values(?,?,'CHAT','test','https://mock.invalid','unused','test',5000,?)
+            """,target,"target"+target,id);
+        String base="/api/v1/apps/model-replacements/";
+        assertEquals("m",request(body(base+"preview",Map.of("appIds",List.of())),200).at("/data/0/nodes/0/nodeId").asText());
+        var batch=Map.of("sourceId",""+id,"targetId",""+target,"applications",
+                List.of(Map.of("appId",""+id,"canvasVersion",2,"nodeIds",List.of("m"))));
+        assertTrue(request(body(base+"apply",batch),200).at("/data/0/success").asBoolean());
+        ((ObjectNode)c.at("/nodes/1/config")).put("modelId",""+target);
+        assertEquals(c,request(get(url),200).at("/data/canvas"));
+        publish(3,200);
+        assertEquals(2,db.queryForObject("select count(*) from model_reference where model_id=? and source='HISTORY'",Integer.class,id));
+        db.update("update model_config set disable_at=now()-interval '1 minute' where id=?",id);
+        request(body(path+"/rollback",Map.of("releaseVersion",1)),409);
+        verifyNoInteractions(gateway);
+    }
+
+    @Test void m103ParseTemporaryDraftAndPublishedSnapshot() throws Exception {
+        ObjectNode canvas=M6Test.order();
+        // Reuse the two branches and merge, placing the parser before the condition.
+        ((ObjectNode)canvas.at("/nodes/0/config/variables/0")).put("name","q");
+        ((ObjectNode)canvas.at("/nodes/1/config")).put("left","{{lookup.stock}}").put("operator","gt").put("right",0);
+        ((ObjectNode)canvas.at("/nodes/2")).put("type","jsonParse").putObject("config").put("input","{{start.q}}")
+                .putArray("fields").addObject().put("path","[0].stock").put("name","stock").put("type","number").put("required",true);
+        ((com.fasterxml.jackson.databind.node.ArrayNode)canvas.at("/nodes/2/config/fields")).addObject()
+                .put("path","[0].stock").put("name","secret").put("type","number").put("required",false);
+        ((ObjectNode)canvas.at("/nodes/3")).put("type","templateTransform").putObject("config").put("template","库存 {{lookup.stock}}");
+        ((ObjectNode)canvas.at("/nodes/4")).put("type","templateTransform").putObject("config").put("template","缺货");
+        ((ObjectNode)canvas.at("/edges/0")).put("target","lookup");
+        ((ObjectNode)canvas.at("/edges/1")).put("target","answer");
+        ((ObjectNode)canvas.at("/edges/3")).put("target","check");
+        String input="[{\"stock\":2}]";
+        var debug=mvc.perform(body(path+"/debug/run",Map.of("canvasVersion",0,"canvas",canvas,"inputs",Map.of("q",input))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        debug.getAsyncResult(10000);
+        String events=mvc.perform(asyncDispatch(debug)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(events.contains("库存 2") && events.contains("event:workflowFinished"),events);
+        assertTrue(events.contains("\"secret\":\"******\""),events);
+        assertEquals(draft,request(get(path+"/canvas"),200).at("/data/canvas"));
+        assertTrue(request(get("/api/v1/logs").param("appId",Long.toString(id)),200).at("/data/0/debugLocal").asBoolean());
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",canvas))),200);
+        assertEquals(canvas,request(get(path+"/canvas"),200).at("/data/canvas"));
+        String key=publish(1,200).required("apiKey").asText();
+        assertEquals("缺货",request(ask(key,"blocking","[{\"stock\":0}]"),200).at("/data/answer").asText());
+        String frames=stream(key,input);
+        assertTrue(frames.contains("库存 2") && frames.contains("event:workflowFinished"));
+        assertFalse(frames.contains("event:textChunk"));
+        verifyNoInteractions(gateway);
+    }
+
+    @Test void m102TemplateDraftAndPublishedCallsRenderWithoutModel() throws Exception {
+        ((ObjectNode)draft.at("/nodes/1")).put("type","templateTransform")
+                .putObject("config").put("template","收到 {{s.q}}");
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",draft))),200);
+        assertEquals(draft,request(get(path+"/canvas"),200).at("/data/canvas"));
+        var debug=mvc.perform(body(path+"/debug/run",Map.of("canvasVersion",1,"inputs",Map.of("q","调试"))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        debug.getAsyncResult(10000);
+        String events=mvc.perform(asyncDispatch(debug)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(events.contains("收到 调试") && events.contains("event:workflowFinished"));
+        assertFalse(events.contains("event:textChunk"));
+        String key=publish(1,200).required("apiKey").asText();
+        assertEquals("收到 {{s.q}}",request(ask(key,"blocking","{{s.q}}"),200).at("/data/answer").asText());
+        var frames=stream(key);
+        assertTrue(frames.contains("event:workflowFinished") && frames.contains("收到 hi"));
+        assertFalse(frames.contains("event:textChunk"));
+        verifyNoInteractions(gateway);
+    }
 
     @Test void responseDeclaresUtf8ForLegacyClients() throws Exception {
         String key=publish(0,200).required("apiKey").asText();
@@ -247,13 +524,17 @@ class M7IT {
         }
     }
 
-    @Test void migratedKnowledgeRecoversWithoutPublishing() throws Exception {
-        long replacement=IdWorker.getId();
-        for(long model:new long[]{id+1,replacement}) db.update("""
+    private void insertKnowledgeBase(long... models) {
+        for(long model:models) db.update("""
                 insert into model_config(id,name,model_type,model_name,base_url,api_key_ciphertext,key_version,timeout_ms,dimension,created_by)
                 values(?,?,'EMBEDDING','test','https://mock.invalid','unused','test',5000,1024,?)
                 """,model,"embedding"+model,id);
-        db.update("insert into knowledge_base(id,owner_id,name,embedding_model_id) values(?,?,'kb',?)",id,id,id+1);
+        db.update("insert into knowledge_base(id,owner_id,name,embedding_model_id) values(?,?,'kb',?)",id,id,models[0]);
+    }
+
+    @Test void migratedKnowledgeRecoversWithoutPublishing() throws Exception {
+        long replacement=IdWorker.getId();
+        insertKnowledgeBase(id+1,replacement);
         var kb=(ObjectNode)draft.at("/nodes/1").deepCopy();
         kb.put("type","knowledgeRetrieval").put("id","kb").putObject("config").put("kbId",""+id).put("query","{{s.q}}");
         ((ArrayNode)draft.path("nodes")).insert(1,kb);

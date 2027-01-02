@@ -9,7 +9,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 type Snapshot = {releaseVersion:number; canvasVersion:number; createdAt:string; issues:string[]}
 type KeyInfo = {id:string; prefix:string; name:string; qpm:number; revoked:boolean}
 type Overview = {active:number|null; canvasVersion:number; issues:string[]; history:Snapshot[]; keys:KeyInfo[]; url:string}
-type Run = {traceId:string; runType:string; version:number; startedAt:string; status:string; durationMs:number|null; code:string|null}
+type Run = {traceId:string; runType:string; debugLocal:boolean; version:number; startedAt:string; status:string; durationMs:number|null; code:string|null}
 type Detail = Omit<Run,'version'> & {appId:string; releaseVersion:number|null; canvasVersion:number|null; totalTokens:number|null;
   nodes:{nodeId:string; type:string; status:string; durationMs:number; totalTokens:number|null; code:string|null}[]}
 const props = defineProps<{appId:string; revision?:number; focus?:boolean; token?:string; api:<T>(path:string,method?:string,body?:unknown)=>Promise<T>}>()
@@ -19,7 +19,11 @@ const info=ref<Overview>(), detail=ref<Detail>(), logs=ref<Run[]>([])
 const page=ref(1), query=ref(''), keyName=ref(''), secret=ref(''), message=ref('')
 const busy=ref(false), opened=ref(false), tab=ref('版本')
 const call=ref<InstanceType<typeof CallTest>>(),testing=ref(false),visited=ref(false)
-const sources:Record<string,string>={CONSOLE:'内置测试',API:'业务 API',DEBUG:'草稿调试'}
+const sources:Record<string,string>={CONSOLE:'内置测试',API:'业务 API'}
+function source(run:Pick<Run,'runType'|'debugLocal'>,version:number|null){
+  if(run.runType==='DEBUG')return run.debugLocal?'临时画布（基于草稿 v'+version+'）':'草稿 v'+version
+  return (sources[run.runType]??run.runType)+' · 发布版本 v'+version
+}
 function jump(id:string){
   tab.value='日志'
   query.value=id
@@ -175,7 +179,7 @@ function select(name:string) {
         </form>
         <div v-if="detail" class="trace">
           <div class="trace-heading">
-            <b>{{ sources[detail.runType]??detail.runType }} v{{ detail.releaseVersion??detail.canvasVersion }} · {{ detail.status }} {{ detail.code }}</b>
+            <b>{{ source(detail,detail.releaseVersion??detail.canvasVersion) }} · {{ detail.status }} {{ detail.code }}</b>
             <button type="button" @click="detail=undefined">收起详情</button>
           </div>
           <small>{{ detail.traceId }} · {{ detail.durationMs??'—' }} ms · {{ detail.totalTokens??'未知' }} tokens</small>
@@ -183,7 +187,7 @@ function select(name:string) {
           <small v-if="!detail.nodes.length">暂无节点详情，详情保留 7 天。</small>
         </div>
         <div v-for="log in logs" :key="log.traceId" class="row">
-          <div>{{ date(log.startedAt) }} · {{ sources[log.runType]??log.runType }} v{{ log.version }} · {{ log.status }} {{ log.code }}
+          <div>{{ date(log.startedAt) }} · {{ source(log,log.version) }} · {{ log.status }} {{ log.code }}
             <small>{{ log.traceId }}</small>
           </div>
           <button :disabled="busy" @click="run(()=>trace(log.traceId))">详情</button>

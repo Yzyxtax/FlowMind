@@ -49,6 +49,13 @@ public final class Builtins {
         public Output execute(Step step,ObjectNode args,Consumer<String> delta) { return new Output(args); }
     }
 
+    @Component @NodeType("templateTransform")
+    public static class TemplateTransform implements Executor {
+        public Output execute(Step step,ObjectNode args,Consumer<String> delta) {
+            return new Output(args.objectNode().put("text",args.get("template").textValue()));
+        }
+    }
+
     @Component @NodeType("end")
     public static class End implements Executor {
         public Set<String> ports() { return Set.of(); }
@@ -79,20 +86,31 @@ public final class Builtins {
     public record Llm(ModelRegistry models,ModelGateway gateway) implements Executor {
         public Output execute(Step step,ObjectNode args,Consumer<String> delta) {
             var c=step.config();
-            try {
-                var endpoint=models.resolve(ModelRegistry.Kind.CHAT,Long.valueOf(c.get("modelId").textValue()));
-                var completion=gateway.stream(endpoint,args.get("prompt").textValue(),args.path("systemPrompt").textValue(),
-                        c.has("temperature")?c.get("temperature").doubleValue():null,
-                        c.has("maxTokens")?c.get("maxTokens").intValue():null,delta);
-                var values=args.objectNode().put("text",completion.text()).putNull("usage");
-                if (completion.totalTokens()!=null) values.putObject("usage").put("totalTokens",completion.totalTokens());
-                return new Output(values);
-            } catch (Failure ex) {
-                if (ex.code==40403) throw new Problem("MODEL_NOT_FOUND","找不到聊天模型");
-                if (ex.code==40002 || ex.code==50301) throw new Problem("MODEL_CONFIG_INVALID","请管理员检查模型配置");
-                if (ex.code==40402) throw new Problem("MODEL_DISABLED","聊天模型不可用，请更换模型");
-                throw ex;
-            }
+            var completion=chat(models,gateway,c,args.get("prompt").textValue(),args.path("systemPrompt").textValue(),
+                    c.has("temperature")?c.get("temperature").doubleValue():null,
+                    c.has("maxTokens")?c.get("maxTokens").intValue():null,delta,Long.MAX_VALUE);
+            return withUsage(args.objectNode().put("text",completion.text()),completion);
+        }
+    }
+
+    static Output withUsage(ObjectNode values,ModelGateway.Completion completion) {
+        values.putNull("usage");
+        if (completion.totalTokens()!=null) values.putObject("usage").put("totalTokens",completion.totalTokens());
+        return new Output(values);
+    }
+
+    static ModelGateway.Completion chat(ModelRegistry models,ModelGateway gateway,com.fasterxml.jackson.databind.JsonNode c,
+            String prompt,String system,Double temperature,Integer limit,Consumer<String> delta,long remaining) {
+        try {
+            var e=models.resolve(ModelRegistry.Kind.CHAT,Long.valueOf(c.get("modelId").textValue()));
+            if (remaining<Long.MAX_VALUE && remaining<e.timeoutMs())
+                e=new ModelGateway.Endpoint(e.url(),e.model(),e.key(),(int)remaining,e.configId(),e.check());
+            return gateway.stream(e,prompt,system,temperature,limit,delta);
+        } catch (Failure ex) {
+            if (ex.code==40403) throw new Problem("MODEL_NOT_FOUND","找不到聊天模型");
+            if (ex.code==40002 || ex.code==50301) throw new Problem("MODEL_CONFIG_INVALID","请管理员检查模型配置");
+            if (ex.code==40402) throw new Problem("MODEL_DISABLED","聊天模型不可用，请更换模型");
+            throw ex;
         }
     }
 }

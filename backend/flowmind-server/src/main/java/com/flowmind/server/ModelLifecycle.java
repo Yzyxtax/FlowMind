@@ -91,7 +91,7 @@ public class ModelLifecycle {
                     select id,live,node #>> '{config,modelId}' as model from documents
                     cross join lateral jsonb_array_elements(case when jsonb_typeof(canvas->'nodes')='array'
                          then canvas->'nodes' else '[]'::jsonb end) node
-                    where node->>'type'='llm'
+                    where node->>'type' in ('llm','parameterExtractor','questionClassifier')
                 )
                 select model,'CHAT',count(distinct id),count(distinct id) filter(where live),count(*),count(distinct id) filter(where not live)
                 from refs group by model

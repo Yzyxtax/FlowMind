@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "viewport": {"x":20,"y":50,"zoom":0.55},
+  "nodes": [
+    {"id":"start","type":"start","name":"开始","position":{"x":0,"y":220},"config":{"variables":[{"name":"query","type":"string","required":true},{"name":"inventory","type":"string","required":false,"defaultValue":"{\"data\":{\"items\":[{\"available\":2}]}}"}]}},
+    {"id":"route","type":"questionClassifier","name":"识别意图","position":{"x":250,"y":220},"config":{"modelId":"1","question":"{{start.query}}","categories":[{"id":"c_rules","name":"规定咨询","description":"询问证件或借用制度"},{"id":"c_apply","name":"借用需求","description":"明确提出设备和申请数量"}]}},
+    {"id":"rules","type":"templateTransform","name":"制度咨询入口","position":{"x":1230,"y":0},"config":{"template":"请在校园设备借用规定中查看证件要求。"}},
+    {"id":"extract","type":"parameterExtractor","name":"提取需求","position":{"x":500,"y":220},"config":{"modelId":"1","input":"{{start.query}}","fields":[{"name":"device","type":"string","description":"设备名称","required":true},{"name":"quantity","type":"number","description":"设备台数","required":true},{"name":"durationDays","type":"number","description":"借用天数","required":false}]}},
+    {"id":"parse","type":"jsonParse","name":"读取样例库存","position":{"x":750,"y":220},"config":{"input":"{{start.inventory}}","fields":[{"name":"stock","path":"data.items[0].available","type":"number","required":true}]}},
+    {"id":"check","type":"ifElse","name":"库存充足","position":{"x":990,"y":220},"config":{"left":"{{parse.stock}}","operator":"gte","right":"{{extract.quantity}}"}},
+    {"id":"yes","type":"templateTransform","name":"可借","position":{"x":1230,"y":150},"config":{"template":"{{extract.device}}库存充足，可借{{extract.quantity}}台。"}},
+    {"id":"no","type":"templateTransform","name":"不足","position":{"x":1230,"y":300},"config":{"template":"{{extract.device}}库存不足，仅剩{{parse.stock}}台。"}},
+    {"id":"help","type":"templateTransform","name":"帮助","position":{"x":1230,"y":460},"config":{"template":"请输入设备名称和借用数量。"}},
+    {"id":"merge","type":"variableAggregator","name":"汇合答复","position":{"x":1500,"y":220},"config":{"candidates":[{"edgeId":"to_rules","value":"{{rules.text}}"},{"edgeId":"to_yes","value":"{{yes.text}}"},{"edgeId":"to_no","value":"{{no.text}}"},{"edgeId":"to_help","value":"{{help.text}}"}]}},
+    {"id":"end","type":"end","name":"结束","position":{"x":1750,"y":220},"config":{"output":"{{merge.merged}}"}}
+  ],
+  "edges": [
+    {"id":"e1","source":"start","sourcePort":"output","target":"route","targetPort":"input"},
+    {"id":"e2","source":"route","sourcePort":"c_rules","target":"rules","targetPort":"input"},
+    {"id":"e3","source":"route","sourcePort":"c_apply","target":"extract","targetPort":"input"},
+    {"id":"e4","source":"route","sourcePort":"other","target":"help","targetPort":"input"},
+    {"id":"e5","source":"extract","sourcePort":"output","target":"parse","targetPort":"input"},
+    {"id":"e6","source":"parse","sourcePort":"output","target":"check","targetPort":"input"},
+    {"id":"e7","source":"check","sourcePort":"true","target":"yes","targetPort":"input"},
+    {"id":"e8","source":"check","sourcePort":"false","target":"no","targetPort":"input"},
+    {"id":"to_rules","source":"rules","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"to_yes","source":"yes","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"to_no","source":"no","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"to_help","source":"help","sourcePort":"output","target":"merge","targetPort":"input"},
+    {"id":"e9","source":"merge","sourcePort":"output","target":"end","targetPort":"input"}
+  ]
+}

@@ -17,8 +17,10 @@ public final class GraphCompiler {
     private final Map<String,Set<String>> ports;
 
     public GraphCompiler() {
-        this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of(),
-                "ifElse",Set.of("true","false"),"httpRequest",Set.of("output"),"variableAggregator",Set.of("output")));
+        this(Map.ofEntries(Map.entry("start",Set.of("output")),Map.entry("knowledgeRetrieval",Set.of("output")),Map.entry("llm",Set.of("output")),Map.entry("end",Set.of()),
+                Map.entry("templateTransform",Set.of("output")),Map.entry("jsonParse",Set.of("output")),Map.entry("parameterExtractor",Set.of("output")),
+                Map.entry("ifElse",Set.of("true","false")),Map.entry("httpRequest",Set.of("output")),Map.entry("variableAggregator",Set.of("output")),
+                Map.entry("questionClassifier",Set.of())));
     }
 
     public GraphCompiler(Map<String,Set<String>> ports) {
@@ -39,12 +41,50 @@ public final class GraphCompiler {
         return p.path("x").isNumber() && p.path("y").isNumber();
     }
 
+    private static Set<String> classifierPorts(JsonNode config,String id,boolean complete) {
+        var categories=config.path("categories");
+        String field=id+".config.categories";
+        check(categories.isArray() && categories.size()<=8 && (!complete || !categories.isEmpty()),field);
+        check(!config.has("modelId") || config.get("modelId").isTextual(),id+".modelId");
+        check(!config.has("question") || config.get("question").isTextual(),id+".question");
+        var result=new HashSet<String>();
+        result.add("other");
+        var names=new HashSet<String>();
+        int i=0;
+        for(var category:categories) {
+            String row=field+"["+(i++)+"]";
+            String key=category.path("id").textValue();
+            check(key!=null && key.matches("c_[A-Za-z0-9_]{1,32}") && result.add(key),row+".id");
+            String name=category.path("name").textValue(), description=category.path("description").textValue();
+            check(name!=null && description!=null,row);
+            if(complete) {
+                name=name.strip();
+                check(!name.isEmpty() && name.length()<=32 && !name.equals("其他") && names.add(name),row+".name");
+                check(!description.isBlank() && description.length()<=256,row+".description");
+            }
+        }
+        return result;
+    }
+
+    public static void validateClassifierDraft(JsonNode canvas) {
+        var allowed=new HashMap<String,Set<String>>();
+        for(var n:canvas.path("nodes")) if("questionClassifier".equals(n.path("type").textValue())) {
+            String id=required(n,"id");
+            check(allowed.put(id,classifierPorts(n.path("config"),id,false))==null,id);
+        }
+        for(var edge:canvas.path("edges")) {
+            var ids=allowed.get(edge.path("source").asText());
+            if(ids!=null) check(ids.remove(edge.path("sourcePort").textValue()),"edge "+edge.path("id").asText());
+        }
+    }
+
     public List<Step> compile(JsonNode canvas) {
         var view=canvas.path("viewport");
         check("1.0".equals(canvas.path("schemaVersion").textValue()) && point(view)
                 && view.path("zoom").isNumber() && view.path("zoom").doubleValue()>0
                 && canvas.path("nodes").isArray() && canvas.path("edges").isArray(),"schemaVersion / viewport / nodes / edges");
         var nodes=new LinkedHashMap<String,JsonNode>();
+        var outlets=new HashMap<String,Set<String>>();
         var outgoing=new HashMap<String,List<Edge>>();
         var parents=new HashMap<String,List<String>>();
         String start=null,end=null;
@@ -53,6 +93,7 @@ public final class GraphCompiler {
             check(id.length()<=128 && id.matches(ID) && nodes.put(id,n)==null,"node.id");
             required(n,"name");
             check(ports.containsKey(type) && point(n.path("position")) && n.path("config").isObject(),id);
+            outlets.put(id,type.equals("questionClassifier")?classifierPorts(n.get("config"),id,true):ports.get(type));
             outgoing.put(id,new ArrayList<>());
             parents.put(id,new ArrayList<>());
             if (type.equals("start")) { check(start==null,"start"); start=id; }
@@ -65,7 +106,7 @@ public final class GraphCompiler {
             String port=required(edge,"sourcePort");
             check(sources.put(key,src)==null && !src.equals(dst) && nodes.containsKey(src) && nodes.containsKey(dst)
                     && "input".equals(required(edge,"targetPort")) && !dst.equals(start)
-                    && ports.get(nodes.get(src).get("type").asText()).contains(port)
+                    && outlets.get(src).contains(port)
                     && outgoing.get(src).stream().noneMatch(e->e.port.equals(port)),"edge "+key);
             outgoing.get(src).add(new Edge(key,port,dst));
             parents.get(dst).add(src);
@@ -74,7 +115,7 @@ public final class GraphCompiler {
         for (var id:nodes.keySet()) {
             String type=nodes.get(id).get("type").asText();
             int count=parents.get(id).size();
-            check(outgoing.get(id).size()==ports.get(type).size()
+            check(outgoing.get(id).size()==outlets.get(id).size()
                     && (id.equals(start)?count==0:type.equals("variableAggregator")?count>=2:count==1),id+" 连线");
             remaining.put(id,count);
         }
@@ -112,9 +153,15 @@ public final class GraphCompiler {
                 fields.put(id+".chunks","array");
                 fields.put(id+".count","number");
             }
-            if (type.equals("llm")) {
+            if (type.equals("questionClassifier")) {
+                templates.put("question",parse(required(config,"question"),fields,id+".config.question"));
+                fields.put(id+".categoryId","string");
+            }
+            if (type.equals("llm") || type.equals("parameterExtractor") || type.equals("questionClassifier")) {
                 String model=required(config,"modelId");
                 check(model.matches("[1-9][0-9]{0,18}") && (model.length()<19 || model.compareTo("9223372036854775807")<=0),id+".modelId");
+            }
+            if (type.equals("llm")) {
                 var temp=config.path("temperature");
                 var limit=config.path("maxTokens");
                 check(!config.has("temperature") || temp.isNumber() && temp.doubleValue()>=0 && temp.doubleValue()<=2,id+".temperature");
@@ -171,6 +218,49 @@ public final class GraphCompiler {
                     compileJson(config.get(key),"/"+key,fields,templates,id);
                 fields.put(id+".status","number");
                 fields.put(id+".body","any");
+            }
+            if (type.equals("jsonParse")) {
+                String key=id+".config.input";
+                check(config.path("input").isTextual(),key);
+                var input=parse(config.get("input").textValue(),fields,key,true);
+                String root=input.kind(fields);
+                check(input.reference() && Set.of("string","object","array","any").contains(root),key);
+                templates.put("input",input);
+            }
+            if (type.equals("parameterExtractor")) {
+                templates.put("input",parse(required(config,"input"),fields,id+".config.input"));
+            }
+            if (type.equals("jsonParse") || type.equals("parameterExtractor")) {
+                String root=templates.get("input").kind(fields);
+                var mappings=config.path("fields");
+                check(mappings.isArray() && mappings.size()>=1 && mappings.size()<=32,id+".config.fields");
+                int row=0;
+                for (var mapping:mappings) {
+                    String at=id+".config.fields["+(row++)+"]";
+                    String name=mapping.path("name").textValue(),kind=mapping.path("type").textValue();
+                    check(name!=null && name.length()<=64 && name.matches(ID)
+                            && !Set.of("usage","__proto__","constructor","prototype").contains(name)
+                            && !fields.containsKey(id+"."+name),at+".name");
+                    check(kind!=null && TYPES.containsKey(kind),at+".type");
+                    check(mapping.path("required").isBoolean(),at+".required");
+                    if (type.equals("parameterExtractor")) {
+                        String description=mapping.path("description").textValue();
+                        check(description!=null && !description.isBlank() && description.length()<=256,at+".description");
+                    } else {
+                        String path=mapping.path("path").textValue();
+                        check(path!=null && JSON_PATH.matcher(path).matches(),at+".path");
+                        check(!root.equals("array") || path.startsWith("["),at+".path");
+                        check(!root.equals("object") || !path.startsWith("["),at+".path");
+                    }
+                    fields.put(id+"."+name,kind);
+                }
+            }
+            if (type.equals("templateTransform")) {
+                String field=id+".config.template";
+                var template=config.path("template");
+                check(template.isTextual() && !template.textValue().isBlank(),field);
+                templates.put("template",parse(template.textValue(),fields,field,true));
+                fields.put(id+".text","string");
             }
             if (type.equals("end")) templates.put("output",parse(required(config,"output"),fields,id+".config.output"));
             available.put(id,fields);
@@ -229,7 +319,10 @@ public final class GraphCompiler {
         }
     }
 
-    private static boolean matches(JsonNode value,String type) {
+    private static final String INDEX="\\[[0-9]{1,9}\\]";
+    private static final Pattern JSON_PATH=Pattern.compile("(?:"+ID+"|"+INDEX+")(?:\\."+ID+"|"+INDEX+"){0,31}");
+
+    public static boolean matches(JsonNode value,String type) {
         return value.getNodeType().name().equals(TYPES.get(type));
     }
 
@@ -272,9 +365,15 @@ public final class GraphCompiler {
             return v;
         }
         public String render(ObjectNode context) {
+            return render(context,false);
+        }
+        String render(ObjectNode context,boolean transform) {
             var out=new StringBuilder();
             for (var part:parts) {
-                if (part.path.isEmpty()) { out.append(part.literal); continue; }
+                if (part.path.isEmpty()) {
+                    append(out,part.literal,transform);
+                    continue;
+                }
                 JsonNode value=lookup(context,part);
                 check(!value.isMissingNode(),field);
                 if (part.path.size()==2 && part.path.get(1).equals("chunks") && value.isArray()
@@ -283,10 +382,16 @@ public final class GraphCompiler {
                             .append("\n").append(hit.path("content").asText()).append("\n");
                     continue;
                 }
-                check(!value.isNull() && (parts.size()!=1 || value.isTextual()),field);
-                out.append(value.isTextual()?value.textValue():value.toString());
+                check(!value.isNull() && (transform || parts.size()!=1 || value.isTextual()),field);
+                append(out,value.isTextual()?value.textValue():value.toString(),transform);
             }
             return out.toString();
+        }
+        private void append(StringBuilder out,String text,boolean transform) {
+            // Bound expansion before appending repeated references in chained transforms.
+            if (transform && text.length()>1_048_576-out.length())
+                throw new Workflow.Problem("TEMPLATE_OUTPUT_LIMIT","模板输出超过长度上限 "+field);
+            out.append(text);
         }
     }
 

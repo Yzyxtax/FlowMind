@@ -72,6 +72,8 @@ class M1IT {
             call("GET",path,b,null,403);
             call("PUT",path,b,draft,403);
             call("DELETE",app,b,null,403);
+            assertEquals(0,call("PUT",path,a,draft,200).at("/data/canvasVersion").intValue());
+            ((com.fasterxml.jackson.databind.node.ObjectNode)draft.at("/canvas/viewport")).put("x",24);
             try (var pool = Executors.newFixedThreadPool(2)) {
                 Callable<Integer> save = () -> {
                     var resp = mvc.perform(request(HttpMethod.PUT,"/api/v1"+path).header("Authorization","Bearer "+a)
