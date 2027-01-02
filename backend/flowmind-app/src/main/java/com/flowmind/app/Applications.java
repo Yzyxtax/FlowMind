@@ -153,7 +153,7 @@ public class Applications {
                                       when m.disable_at is not null then 'DEPRECATING' else 'ACTIVE' end))
                         from model_config m where m.model_type='CHAT' and m.id::text in (
                             select n #>> '{config,modelId}' from jsonb_array_elements(canvas_json->'nodes') n
-                            where n->>'type' in ('llm','parameterExtractor'))), '[]'::jsonb))::text
+                            where n->>'type' in ('llm','parameterExtractor','questionClassifier'))), '[]'::jsonb))::text
                 from app_canvas join app on app.id=app_id where app.id=? and owner_id=? and not deleted
                 """, String.class,id,accounts.current());
         check(rows.size());

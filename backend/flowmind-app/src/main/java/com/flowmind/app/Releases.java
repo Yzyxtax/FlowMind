@@ -80,7 +80,7 @@ public class Releases {
         var issues=new ArrayList<String>();
         for(var node:canvas.path("nodes")) {
             boolean kb="knowledgeRetrieval".equals(node.path("type").asText());
-            if(!kb && !java.util.Set.of("llm","parameterExtractor").contains(node.path("type").asText())) continue;
+            if(!kb && !java.util.Set.of("llm","parameterExtractor","questionClassifier").contains(node.path("type").asText())) continue;
             String id=node.path("config").path(kb?"kbId":"modelId").asText();
             String label=node.path("name").asText()+" ("+node.path("id").asText()+") ";
             String query=kb ? """

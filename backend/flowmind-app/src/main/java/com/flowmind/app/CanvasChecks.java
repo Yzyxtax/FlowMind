@@ -11,6 +11,7 @@ final class CanvasChecks {
         if (!c.path("nodes").isArray() || !c.path("edges").isArray() || !c.path("viewport").isObject()
                 || !"1.0".equals(c.path("schemaVersion").asText()))
             throw new Failure(40001,"请检查画布版本、节点、连线和视口");
+        com.flowmind.engine.GraphCompiler.validateClassifierDraft(c);
         for(var node:c.path("nodes")) if("httpRequest".equals(node.path("type").asText()))
             com.flowmind.engine.GraphCompiler.validateHttpDraft(node.path("config"),node.path("id").asText());
     }
@@ -42,7 +43,7 @@ final class CanvasChecks {
         var changes=db.queryForList("""
                 select distinct n #>> '{config,modelId}' as model
                 from jsonb_array_elements(?::jsonb) n
-                where n->>'type' in ('llm','parameterExtractor')
+                where n->>'type' in ('llm','parameterExtractor','questionClassifier')
                   and n #>> '{config,modelId}' is not null and n #>> '{config,modelId}' <> ''
                   and not exists (
                     select from jsonb_array_elements(?::jsonb->'nodes') old

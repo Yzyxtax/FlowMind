@@ -141,8 +141,42 @@ class M7IT {
         assertEquals(1,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens is null",Integer.class,id));
     }
 
+    @Test void m105RoutesAndIsolatesChunks() throws Exception {
+        var c=QuestionClassifierTest.canvas(id);
+        var branch=(ObjectNode)c.at("/nodes/4");
+        branch.put("type","llm").putObject("config").put("modelId",""+id).put("prompt","规则");
+        when(gateway.stream(eq(endpoint),anyString(),contains("c_rule"),isNull(),isNull(),any())).thenAnswer(call->{
+            String category=switch((String)call.getArgument(1)) {
+                case "借用要带什么证件" -> "c_rule";
+                case "想借两台投影仪" -> "c_apply";
+                default -> "other";
+            };
+            String raw="{\"categoryId\":\""+category+"\"}";
+            Consumer<String> sink=call.getArgument(5);
+            sink.accept(raw);
+            return new ModelGateway.Completion(raw,7);
+        });
+        request(put(path+"/canvas").contentType("application/json").content(mapper.writeValueAsBytes(
+                Map.of("canvasVersion",0,"canvas",c))),200);
+        String key=publish(1,200).required("apiKey").asText();
+        assertEquals("命中 c_apply c_apply",request(ask(key,"blocking","想借两台投影仪"),200).at("/data/answer").asText());
+        String frames=stream(key,"天气");
+        assertTrue(frames.contains("命中 other other") && !frames.contains("textChunk") && !frames.contains("categoryId"),frames);
+        verify(gateway,times(2)).stream(any(),any(),any(),any(),any(),any());
+        assertEquals(2,db.queryForObject("select count(*) from workflow_run where app_id=? and total_tokens=7",Integer.class,id));
+        assertEquals("规则",request(ask(key,"blocking","借用要带什么证件"),200).at("/data/answer").asText());
+        verify(gateway,times(4)).stream(any(),any(),any(),any(),any(),any());
+    }
+
     @Test void m104BindingIdentityRemindersAndReplacement() throws Exception {
-        var c=ParameterExtractorTest.canvas(id);
+        bindingIdentity(ParameterExtractorTest.canvas(id),"input");
+    }
+
+    @Test void m105BindingIdentityRemindersAndReplacement() throws Exception {
+        bindingIdentity(QuestionClassifierTest.canvas(id),"question");
+    }
+
+    private void bindingIdentity(ObjectNode c,String field) throws Exception {
         String url=path+"/canvas";
         db.update("update model_config set disable_at=now()+interval '2 days' where id=?",id);
         request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",0,"canvas",c))),400);
@@ -156,7 +190,7 @@ class M7IT {
         String deliver="select deliver_model_reminder(model_id,plan_version,due_at) from model_reminder where model_id=?";
         assertTrue(db.queryForObject(deliver,Boolean.class,id));
         assertFalse(db.queryForObject(deliver,Boolean.class,id));
-        ((ObjectNode)c.at("/nodes/1/config")).put("input","需求 {{s.q}}");
+        ((ObjectNode)c.at("/nodes/1/config")).put(field,"需求 {{s.q}}");
         request(put(url).contentType("application/json").content(mapper.writeValueAsBytes(Map.of("canvasVersion",1,"canvas",c))),200);
         assertEquals(1,publish(2,200).path("warnings").size());
         long target=IdWorker.getId();

@@ -46,6 +46,10 @@ public final class Workflow {
         compiler=new GraphCompiler(ports);
     }
 
+    private static boolean hasBranch(Step step,String branch) {
+        return step.edges().stream().anyMatch(edge->edge.port().equals(branch));
+    }
+
     private static ObjectNode resolve(Step step,ObjectNode input,ObjectNode context,Set<String> active) {
         var args=context.objectNode();
         switch (step.type()) {
@@ -107,7 +111,7 @@ public final class Workflow {
                     result=executors.get(step.type()).execute(step,args,text->listener.delta(step,text),remaining);
                     if(Thread.currentThread().isInterrupted()) throw new CancellationException();
                     if(deadline-System.nanoTime()<=0) throw new Problem("TIMEOUT","工作流超时");
-                    if (!step.edges().isEmpty() && !executors.get(step.type()).ports().contains(result.branch()))
+                    if (!step.edges().isEmpty() && !hasBranch(step,result.branch()))
                         throw new Problem("INVALID_BRANCH","无效分支");
                     context.set(step.id(),result.values());
                 } catch (CancellationException ex) {

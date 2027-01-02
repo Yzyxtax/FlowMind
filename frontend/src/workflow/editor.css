@@ -64,3 +64,5 @@ dialog::backdrop{background:#19243a40}
   header strong{max-width:110px}
   .hint{max-width:55%}
 }
+
+.category{border-top:1px solid #dee4ef;padding:10px 0}.category small{display:block;overflow-wrap:anywhere}

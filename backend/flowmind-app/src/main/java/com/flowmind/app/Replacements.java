@@ -68,7 +68,7 @@ public class Replacements {
             cross join lateral (values(false,c.canvas_json),(true,r.canvas_json)) b(live,canvas)
             cross join lateral jsonb_array_elements(b.canvas->'nodes') n
             join model_config m on m.id::text=n#>>'{config,modelId}'
-            where a.owner_id=? and not a.deleted and n->>'type' in ('llm','parameterExtractor') and m.model_type='CHAT'
+            where a.owner_id=? and not a.deleted and n->>'type' in ('llm','parameterExtractor','questionClassifier') and m.model_type='CHAT'
               and (not m.enabled or m.disable_at is not null)
             order by a.id,b.live,node
             """,(org.springframework.jdbc.core.RowCallbackHandler) rs->{
@@ -134,7 +134,7 @@ public class Replacements {
         catch(java.io.IOException e){throw new Failure(40001,"草稿格式错误");}
         var remaining=new HashSet<>(selection.nodeIds());
         for(var n:canvas.path("nodes"))if(remaining.remove(n.path("id").asText())){
-            if(!java.util.Set.of("llm","parameterExtractor").contains(n.path("type").asText())||!batch.sourceId().equals(n.at("/config/modelId").asText()))
+            if(!java.util.Set.of("llm","parameterExtractor","questionClassifier").contains(n.path("type").asText())||!batch.sourceId().equals(n.at("/config/modelId").asText()))
                 throw new Failure(40901,"节点绑定已变化，请重新预览");
             ((ObjectNode)n.get("config")).put("modelId",batch.targetId());
         }

@@ -17,9 +17,10 @@ public final class GraphCompiler {
     private final Map<String,Set<String>> ports;
 
     public GraphCompiler() {
-        this(Map.of("start",Set.of("output"),"knowledgeRetrieval",Set.of("output"),"llm",Set.of("output"),"end",Set.of(),
-                "templateTransform",Set.of("output"),"jsonParse",Set.of("output"),"parameterExtractor",Set.of("output"),
-                "ifElse",Set.of("true","false"),"httpRequest",Set.of("output"),"variableAggregator",Set.of("output")));
+        this(Map.ofEntries(Map.entry("start",Set.of("output")),Map.entry("knowledgeRetrieval",Set.of("output")),Map.entry("llm",Set.of("output")),Map.entry("end",Set.of()),
+                Map.entry("templateTransform",Set.of("output")),Map.entry("jsonParse",Set.of("output")),Map.entry("parameterExtractor",Set.of("output")),
+                Map.entry("ifElse",Set.of("true","false")),Map.entry("httpRequest",Set.of("output")),Map.entry("variableAggregator",Set.of("output")),
+                Map.entry("questionClassifier",Set.of())));
     }
 
     public GraphCompiler(Map<String,Set<String>> ports) {
@@ -40,12 +41,50 @@ public final class GraphCompiler {
         return p.path("x").isNumber() && p.path("y").isNumber();
     }
 
+    private static Set<String> classifierPorts(JsonNode config,String id,boolean complete) {
+        var categories=config.path("categories");
+        String field=id+".config.categories";
+        check(categories.isArray() && categories.size()<=8 && (!complete || !categories.isEmpty()),field);
+        check(!config.has("modelId") || config.get("modelId").isTextual(),id+".modelId");
+        check(!config.has("question") || config.get("question").isTextual(),id+".question");
+        var result=new HashSet<String>();
+        result.add("other");
+        var names=new HashSet<String>();
+        int i=0;
+        for(var category:categories) {
+            String row=field+"["+(i++)+"]";
+            String key=category.path("id").textValue();
+            check(key!=null && key.matches("c_[A-Za-z0-9_]{1,32}") && result.add(key),row+".id");
+            String name=category.path("name").textValue(), description=category.path("description").textValue();
+            check(name!=null && description!=null,row);
+            if(complete) {
+                name=name.strip();
+                check(!name.isEmpty() && name.length()<=32 && !name.equals("其他") && names.add(name),row+".name");
+                check(!description.isBlank() && description.length()<=256,row+".description");
+            }
+        }
+        return result;
+    }
+
+    public static void validateClassifierDraft(JsonNode canvas) {
+        var allowed=new HashMap<String,Set<String>>();
+        for(var n:canvas.path("nodes")) if("questionClassifier".equals(n.path("type").textValue())) {
+            String id=required(n,"id");
+            check(allowed.put(id,classifierPorts(n.path("config"),id,false))==null,id);
+        }
+        for(var edge:canvas.path("edges")) {
+            var ids=allowed.get(edge.path("source").asText());
+            if(ids!=null) check(ids.remove(edge.path("sourcePort").textValue()),"edge "+edge.path("id").asText());
+        }
+    }
+
     public List<Step> compile(JsonNode canvas) {
         var view=canvas.path("viewport");
         check("1.0".equals(canvas.path("schemaVersion").textValue()) && point(view)
                 && view.path("zoom").isNumber() && view.path("zoom").doubleValue()>0
                 && canvas.path("nodes").isArray() && canvas.path("edges").isArray(),"schemaVersion / viewport / nodes / edges");
         var nodes=new LinkedHashMap<String,JsonNode>();
+        var outlets=new HashMap<String,Set<String>>();
         var outgoing=new HashMap<String,List<Edge>>();
         var parents=new HashMap<String,List<String>>();
         String start=null,end=null;
@@ -54,6 +93,7 @@ public final class GraphCompiler {
             check(id.length()<=128 && id.matches(ID) && nodes.put(id,n)==null,"node.id");
             required(n,"name");
             check(ports.containsKey(type) && point(n.path("position")) && n.path("config").isObject(),id);
+            outlets.put(id,type.equals("questionClassifier")?classifierPorts(n.get("config"),id,true):ports.get(type));
             outgoing.put(id,new ArrayList<>());
             parents.put(id,new ArrayList<>());
             if (type.equals("start")) { check(start==null,"start"); start=id; }
@@ -66,7 +106,7 @@ public final class GraphCompiler {
             String port=required(edge,"sourcePort");
             check(sources.put(key,src)==null && !src.equals(dst) && nodes.containsKey(src) && nodes.containsKey(dst)
                     && "input".equals(required(edge,"targetPort")) && !dst.equals(start)
-                    && ports.get(nodes.get(src).get("type").asText()).contains(port)
+                    && outlets.get(src).contains(port)
                     && outgoing.get(src).stream().noneMatch(e->e.port.equals(port)),"edge "+key);
             outgoing.get(src).add(new Edge(key,port,dst));
             parents.get(dst).add(src);
@@ -75,7 +115,7 @@ public final class GraphCompiler {
         for (var id:nodes.keySet()) {
             String type=nodes.get(id).get("type").asText();
             int count=parents.get(id).size();
-            check(outgoing.get(id).size()==ports.get(type).size()
+            check(outgoing.get(id).size()==outlets.get(id).size()
                     && (id.equals(start)?count==0:type.equals("variableAggregator")?count>=2:count==1),id+" 连线");
             remaining.put(id,count);
         }
@@ -113,7 +153,11 @@ public final class GraphCompiler {
                 fields.put(id+".chunks","array");
                 fields.put(id+".count","number");
             }
-            if (type.equals("llm") || type.equals("parameterExtractor")) {
+            if (type.equals("questionClassifier")) {
+                templates.put("question",parse(required(config,"question"),fields,id+".config.question"));
+                fields.put(id+".categoryId","string");
+            }
+            if (type.equals("llm") || type.equals("parameterExtractor") || type.equals("questionClassifier")) {
                 String model=required(config,"modelId");
                 check(model.matches("[1-9][0-9]{0,18}") && (model.length()<19 || model.compareTo("9223372036854775807")<=0),id+".modelId");
             }

@@ -3,16 +3,18 @@ import {createApp,nextTick} from 'vue'
 import {createPinia} from 'pinia'
 import {it,vi,expect} from 'vitest'
 import Editor from './Editor.vue'
+import borrow from '../../../docs/development/m10-borrow.json'
 import sample from './sample.json'
 import order from '../../../backend/flowmind-server/src/test/resources/m6-order.json'
 import {candidates,checkDraft,shape,upstream,type Canvas} from './canvas'
 
 // Keep the X6 model while replacing the SVG view in jsdom.
+const harness:{graph?:import('@antv/x6').Model}={}
 vi.mock('@antv/x6',async importOriginal=>{
   const x6=await importOriginal<typeof import('@antv/x6')>()
   class Headless extends x6.Model {
     static registerNode=x6.Graph.registerNode.bind(x6.Graph)
-    constructor(){super();Object.assign(this,{translate:()=>({tx:0,ty:0})})}
+    constructor(){super();harness.graph=this;Object.assign(this,{translate:()=>({tx:0,ty:0})})}
     getCellById(id:string){return this.getCell(id)}
     private ratio=1
     zoomTo(value:number){
@@ -346,4 +348,55 @@ it('M10-4 智能处理添加参数提取器并保存模型及描述',async()=>{
     expect(node.type).toBe('parameterExtractor')
     expect(node.config).toEqual({modelId:'7',input:'{{start.query}}',fields:[{name:'device',description:'设备名称',type:'string',required:true}]})
   }finally{app.unmount();root.remove()}
+})
+
+it('M10-5 分类器端口按实例校验，聚合后仅暴露公共变量',()=>{
+  const canvas=structuredClone(borrow) as Canvas
+  const route=canvas.nodes[1]
+  expect(checkDraft(canvas)).toEqual([])
+  expect(upstream(canvas,'end')).toContain('{{route.categoryId}}')
+  expect(upstream(canvas,'end')).not.toContain('{{extract.quantity}}')
+  expect(shape(route).ports.items.map(p=>p.id)).toEqual(['input','c_rules','c_apply','other'])
+  route.config.categories![1].name=' 规定咨询 '
+  expect(checkDraft(canvas).some(e=>e.message.includes('唯一'))).toBe(true)
+  canvas.edges[1].sourcePort='true'
+  expect(checkDraft(canvas).some(e=>e.message.includes('端口'))).toBe(true)
+})
+
+it('M10-5 重排保留连线，删除确认只影响对应出口',async()=>{
+  const api=vi.fn().mockResolvedValueOnce({canvas:structuredClone(borrow),canvasVersion:1})
+    .mockResolvedValueOnce([{type:'CHAT',id:'1',name:'测试'}]).mockResolvedValueOnce({canvasVersion:2})
+  const root=document.createElement('div')
+  const app=createApp(Editor,{appId:'12',api,token:'test'}).use(createPinia())
+  app.mount(root)
+  document.body.append(root)
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const click=(s:string,index=0)=>Array.from(root.querySelectorAll('button')).filter(b=>b.textContent?.includes(s))[index].click()
+  try{
+    await vi.waitFor(()=>expect(root.textContent).toContain('v1'))
+    const current=harness.graph!
+    const cell=current.getCell('route')
+    if(!cell.isNode())throw Error()
+    current.trigger('cell:click' as never,{cell} as never)
+    await nextTick()
+    click('上移',1)
+    await nextTick()
+    expect(cell.getPorts().map(p=>p.id)).toEqual(['input','c_apply','c_rules','other'])
+    expect(current.getEdges().find(e=>e.id==='e2')?.getSourcePortId()).toBe('c_rules')
+    click('删除类别',1)
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('e2'))
+    expect(current.getCell('e2')).toBeTruthy()
+    click('删除类别',1)
+    await nextTick()
+    expect(current.getCell('e2')).toBeFalsy()
+    expect(current.getCell('rules')).toBeTruthy()
+    click('添加类别')
+    await nextTick()
+    expect(cell.getPorts()[2].id).toMatch(/^c_[a-f0-9]{32}$/)
+    click('保存草稿')
+    await vi.waitFor(()=>expect(root.textContent).toContain('已保存 v2'))
+    const saved=api.mock.calls[2][2].canvas as Canvas
+    expect(saved.edges).toEqual(borrow.edges.filter(e=>e.id!=='e2'))
+    expect(shape(saved.nodes[1]).ports.items.map(p=>p.id)).toEqual(cell.getPorts().map(p=>p.id))
+  }finally{confirm.mockRestore();app.unmount();root.remove()}
 })
