@@ -4,7 +4,7 @@ defineOptions({name:'WorkflowEditor'})
 import {computed,onMounted,onUnmounted,ref,watch,toRaw} from 'vue'
 import {ElMessage} from 'element-plus'
 import {useWire} from './wire'
-import {groups,icons,checkDraft,matchesType,type Variable,outputNames,referenceType,newMapping,fieldTypes,mappingError} from './canvas'
+import {categoryError,groups,icons,checkDraft,matchesType,type Variable,outputNames,referenceType,newMapping,fieldTypes,mappingError} from './canvas'
 import {Graph} from '@antv/x6'
 import {register} from '@antv/x6-vue-shape'
 import RunResults from './RunResults.vue'
@@ -52,8 +52,21 @@ function jsonEdit(n:Item,key:typeof httpFields[number],text:string){
 function methodChanged(n:Item){
   if(n.config.method==='GET'){delete n.config.body;delete edits.value[n.id+'/body']}
 }
+function newCategory(){
+  return {id:'c_'+crypto.randomUUID().replaceAll('-',''),name:'',description:''}
+}
+function moveCategory(n:Item,i:number){
+  const list=toRaw(n.config.categories)?.slice()
+  if(list&&i>0){list.splice(i-1,0,...list.splice(i,1));n.config.categories=list}
+}
+function removeCategory(n:Item,id:string){
+  const edges=adapter.read().edges.filter(e=>e.source===n.id&&e.sourcePort===id)
+  if(edges.length&&!window.confirm('删除类别将移除以下连线，保留下游节点：\n'+edges.map(e=>e.id+' → '+e.target).join('\n')))return
+  for(const edge of edges)graph.removeCell(edge.id)
+  n.config.categories=toRaw(n.config.categories)?.filter(c=>c.id!==id)
+}
 function move(n:Item,i:number){
-  const list=n.config.candidates?.slice()
+  const list=toRaw(n.config.candidates)?.slice()
   if(list&&i>0){list.splice(i-1,0,...list.splice(i,1));n.config.candidates=list}
 }
 function refreshEdges(reset?:string){
@@ -74,6 +87,13 @@ watch(item,n=>{
   if(n&&graph.getCellById(n.id)?.isNode()){
     const cell=graph.getCellById(n.id)
     if(JSON.stringify(cell.getData())===JSON.stringify(n))return
+    if(n.type==='questionClassifier'&&cell.isNode()){
+      const layout=shape(n)
+      if(cell.getPorts().map(p=>p.id).join()!==layout.ports.items.map(p=>p.id).join()){
+        cell.setProp('ports',layout.ports,{rewrite:true})
+        cell.resize(layout.width!,layout.height!)
+      }
+    }
     cell.setData(structuredClone(toRaw(n)),{overwrite:true})
     revision.value++
   }
@@ -106,6 +126,7 @@ function add(type:Item['type'],event?:DragEvent){
   if(!event)while(nodes.some(n=>Math.abs(n.position().x-point.x)<200&&Math.abs(n.position().y-point.y)<105))point.y+=124
   const config:Item['config']=type==='start'?{variables:[{name:'query',type:'string',required:true}]}:
     type==='ifElse'?{left:'',operator:'ne',right:''}:type==='variableAggregator'?{candidates:[]}:
+    type==='questionClassifier'?{modelId:models.value.find(m=>m.isDefault)?.id,question:'',categories:[newCategory()]}:
     type==='parameterExtractor'?{modelId:models.value.find(m=>m.isDefault)?.id,input:'',fields:[newMapping(true)]}:
     type==='jsonParse'?{input:'',fields:[newMapping()]}:
     type==='templateTransform'?{template:''}:
@@ -202,7 +223,7 @@ function resetRun(){
   store.results={}
   live.value=runState.value=runError.value=''
   store.answer=store.trace=''
-  graph.getNodes().forEach(n=>n.prop('runState',''))
+  graph.getNodes().forEach(n=>{n.prop('runState','');n.prop('hit','')})
 }
 async function perform(action:()=>Promise<void>){
   busy.value=true
@@ -292,6 +313,7 @@ function frame(name:string,d:Frame){
     return
   }
   if(name==='nodeFinished'){
+    if(node.getData<Item>().type==='questionClassifier')node.prop('hit',(d.outputs as {categoryId?:string})?.categoryId??'')
     Object.assign(row,{status:d.status,output:d.outputs??d.code,raw:d,ms:d.durationMs})
     if(node.getData<Item>().type==='start'&&d.outputs)row.input=d.outputs
   }
@@ -533,7 +555,7 @@ onUnmounted(()=>{
               <label>召回数量<input v-model.number="item.config.topK" type="number" min="1" placeholder="5"></label>
               <small>将 chunks 插入下游提示词，可按相似度顺序引用文件名和正文。</small>
             </template>
-            <template v-else-if="item.type==='llm'||item.type==='parameterExtractor'">
+            <template v-else-if="item.type==='llm'||item.type==='parameterExtractor'||item.type==='questionClassifier'">
               <label>聊天模型<select v-model="item.config.modelId">
                 <option v-if="unavailable" :value="item.config.modelId">{{ binding?.name || item.config.modelId }} · 原引用</option>
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} {{ m.isDefault?'· 默认':'' }}</option>
@@ -551,6 +573,21 @@ onUnmounted(()=>{
               <label>最大 Token 数<input :value="item.config.maxTokens" @input="item.config.maxTokens=($event.target as HTMLInputElement).value===''?undefined:($event.target as HTMLInputElement).valueAsNumber" type="number" min="1"></label>
               </details>
               <p v-if="!validParams(item.config)">温度须在 0–2，Token 数须为正整数。</p>
+            </template>
+            <template v-else-if="item.type==='questionClassifier'">
+              <label>分类问题<textarea v-model="item.config.question" rows="4" placeholder="插入上游问题"/></label>
+              <button class="plain link" @click="pick($event)">＋ 插入变量</button>
+              <small>模型按描述选择一个出口，试运行和正式调用都可能计费。</small>
+              <div v-for="(c,i) in item.config.categories" :key="c.id" class="category">
+                <label>类别 {{ i+1 }}<input v-model="c.name" maxlength="32" placeholder="如规定咨询"></label>
+                <label>描述<textarea v-model="c.description" maxlength="256" placeholder="如询问借用所需证件"/></label>
+                <small>{{ c.id }}</small>
+                <small v-if="item.config.categories" class="danger">{{ categoryError(item.config.categories,i) }}</small>
+                <button :disabled="!i" @click="moveCategory(item,i)">上移</button>
+                <button @click="removeCategory(item,c.id)">删除类别</button>
+              </div>
+              <button :disabled="(item.config.categories?.length??0)>=8" @click="(item.config.categories??=[]).push(newCategory())">添加类别</button>
+              <p>其他 · other（固定出口）</p>
             </template>
             <template v-else-if="item.type==='jsonParse'||item.type==='parameterExtractor'">
               <template v-if="item.type==='parameterExtractor'">
